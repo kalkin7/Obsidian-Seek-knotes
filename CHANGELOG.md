@@ -66,6 +66,13 @@ Indexing and search quality release, headlined by a fix for a community bug repo
 
 ### Other
 - Logging report schema bumped to v18. It now records paused reindex passes and phrase-synonym telemetry.
+## 1.1.6 (K_Notes fork)
+
+Custom index-location release. No reindex is required when only changing the sidecar folder.
+
+### Added
+- **Custom sidecar index folder.** Choose a vault-relative destination such as `9_system/seek-index` under Settings → Seek → Index → Advanced settings. Seek validates the path, creates missing folders, and moves existing sidecar artifacts on reload when possible. Ordinary note files are never moved.
+- BRAT-compatible release assets are published with the matching `1.1.6` tag.
 
 ## 1.1.3
 

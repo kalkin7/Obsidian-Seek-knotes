@@ -244,8 +244,12 @@ export interface SeekSettings {
     // `.obsidian` literal and not vault.configDir: the Override Config Folder is per device and
     // never synced, so resolving against it made devices read different paths and find nothing.
     // 'visible' = a folder at the vault root, for Obsidian Sync with a renamed config folder,
-    // which never receives `.obsidian/`.
+    // which never receives `.obsidian/`. 'custom' uses sidecarIndexCustomPath (vault-relative).
     sidecarIndexLocation: SidecarIndexLocation;
+
+    // Used only when sidecarIndexLocation is 'custom'. Stored normalized with POSIX separators
+    // as a vault-relative folder path.
+    sidecarIndexCustomPath: string;
 
     // Settings-schema revision for one-time migrations (migrateSettings, plus the sidecar move
     // in main.ts onload). A data.json without it is rev 1.
@@ -264,7 +268,7 @@ export type RecencyKeyChoice = 'created' | 'modified';
 export type AltOpenLocation = 'tab' | 'split' | 'window';
 
 // See SeekSettings.sidecarIndexLocation.
-export type SidecarIndexLocation = 'config' | 'visible';
+export type SidecarIndexLocation = 'config' | 'visible' | 'custom';
 
 export const DEFAULT_SETTINGS: SeekSettings = {
     denseWeight: 0.9,          // also the Default search strategy (settings-tab.ts STRATEGY_VALUE)
@@ -292,6 +296,7 @@ export const DEFAULT_SETTINGS: SeekSettings = {
     searchEventRelay: false,   // OFF (hidden): workspace-event relay for a companion logger plugin; set true in data.json to enable — see field comment
     sidecarEnabled: true,
     sidecarIndexLocation: 'config',
+    sidecarIndexCustomPath: '9_system/seek-index',
     settingsRev: 15,           // bump with a migration in migrateSettings and the stamp at its end
 };
 
@@ -419,6 +424,8 @@ export interface HeapMB {
 
 // performance.memory is Chromium-only: on iOS WebKit and Safari this is { mb: null, available: false }.
 export function snapshotHeap(): HeapMB {
+    // SAFETY: Chromium exposes the non-standard `performance.memory` shape at runtime;
+    // TypeScript's standard lib intentionally omits it, so this narrows that runtime API.
     const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
     if (!mem) return { mb: null, available: false };
     return { mb: mem.usedJSHeapSize / 1e6, available: true };
@@ -443,7 +450,7 @@ export async function snapshotMemory(): Promise<MemorySnapshot> {
     if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
         try {
             const est = await navigator.storage.estimate();
-            storageMB = est.usage != null ? est.usage / 1e6 : null;
+            storageMB = est.usage == null ? null : est.usage / 1e6;
         } catch { /* swallow */ }
     }
     return {

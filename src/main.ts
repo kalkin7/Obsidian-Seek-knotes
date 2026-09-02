@@ -8,6 +8,7 @@ import { LocalEmbedder, LOCAL_MODEL, LEGACY_ENGLISH_MODEL_ID } from './embedder'
 import { activeModelSpec, resolveOverrideSpec, evictStaleModelCaches, deleteModelCaches, probeModelDownloaded, BUILD_MODEL_DIR, MANUAL_FIRST_INDEX } from './model-registry';
 import { pluginIdentity, identityMatches, identityFromMeta, deltaMustWait } from './identity';
 import { sweepOrphanTmpFiles } from './sidecar';
+import { ensureVaultDirRecursive, readSidecarLastDir, resolveSidecarPath, selectSidecarArtifactPaths, writeSidecarLastDir } from './sidecar-path';
 import type { SeekSettings, IndexCompleteEntry, ModelDeliveryEntry, SearchEntry, ScoredChunk, Device } from './types';
 import { DEFAULT_SETTINGS, migrateSettings } from './types';
 import { IndexStore, indexDbPrefix } from './index-store';
@@ -346,7 +347,34 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
                     && legacySidecarDir && legacySidecarDir !== sidecarIndexDir) {
                     await this.migrateSidecarFiles(legacySidecarDir, sidecarIndexDir);
                 }
-                if (this.settings.sidecarEnabled && sidecarIndexDir) await sweepOrphanTmpFiles(this.app.vault.adapter, sidecarIndexDir, this.logger.deviceId);
+                if (this.settings.sidecarEnabled && sidecarIndexDir) {
+                    // The orchestrator captures indexDir at construction. Move the
+                    // previous location first, so changing config/visible/custom does
+                    // not make an existing sidecar look like an empty index. The
+                    // localStorage breadcrumb is per device; on a device receiving a
+                    // synced custom setting for the first time, probe only the two
+                    // built-in legacy locations rather than guessing arbitrary paths.
+                    const previousDir = readSidecarLastDir(this.manifest.id, vaultScope);
+                    let migrationOk = true;
+                    if (previousDir && previousDir !== sidecarIndexDir) {
+                        migrationOk = await this.migrateSidecarFiles(previousDir, sidecarIndexDir);
+                    } else if (!previousDir && this.settings.sidecarIndexLocation === 'custom') {
+                        const knownSources = [legacySidecarDir, this.sidecarConfigDir, this.sidecarVisibleDir];
+                        for (const source of knownSources) {
+                            if (source && source !== sidecarIndexDir) {
+                                migrationOk = (await this.migrateSidecarFiles(source, sidecarIndexDir)) && migrationOk;
+                            }
+                        }
+                    }
+                    try {
+                        await ensureVaultDirRecursive(this.app.vault.adapter, sidecarIndexDir);
+                    } catch (e) {
+                        migrationOk = false;
+                        await this.logger.appendError('sidecar-ensure-dir', e).catch(() => {});
+                    }
+                    if (migrationOk) writeSidecarLastDir(this.manifest.id, vaultScope, sidecarIndexDir);
+                    await sweepOrphanTmpFiles(this.app.vault.adapter, sidecarIndexDir, this.logger.deviceId);
+                }
                 // Restore a paused rebuild before anything can drain, or a reload turns "paused" into
                 // an automatic catch-up. A job cut off mid-run comes back paused too.
                 if (await this.orchestrator.loadReindexJob()) this.indexPaused = true;
@@ -665,28 +693,42 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     private get sidecarVisibleDir(): string { return `${this.manifest.name} Index`; }
 
     private resolveSidecarIndexDir(): string {
-        return this.settings.sidecarIndexLocation === 'visible'
-            ? this.sidecarVisibleDir
-            : this.sidecarConfigDir;
+        return resolveSidecarPath(
+            this.settings.sidecarIndexLocation,
+            this.settings.sidecarIndexCustomPath,
+            this.sidecarConfigDir,
+            this.sidecarVisibleDir,
+        );
     }
 
-    // One-time move of an index written under the old active-override path. Idempotent and
-    // non-fatal: a failed move leaves the source, and the next reindex repopulates.
-    private async migrateSidecarFiles(from: string, to: string): Promise<void> {
+    // Move sidecar files before hydrate reads the selected directory. Uses rename
+    // per file; idempotent and non-fatal — a failed move leaves the source for a
+    // later boot/reindex rather than aborting hydrate.
+    private async migrateSidecarFiles(from: string, to: string): Promise<boolean> {
         const adapter = this.app.vault.adapter;
         const ls = await adapter.list(from).catch(() => null);
-        if (!ls || ls.files.length === 0) return; // nothing written under the old path
-        if (!(await adapter.exists(to).catch(() => false))) await adapter.mkdir(to).catch(() => {});
-        for (const path of ls.files) {
+        if (!ls || ls.files.length === 0) return true; // nothing written under the old path
+        try {
+            await ensureVaultDirRecursive(adapter, to);
+        } catch (e) {
+            await this.logger.appendError('sidecar-migrate-dir', e).catch(() => {});
+            return false;
+        }
+        let ok = true;
+        // A custom source may be an ordinary notes folder. Never move the
+        // user's notes or unrelated files while relocating Seek artifacts.
+        for (const path of selectSidecarArtifactPaths(ls.files)) {
             const dest = `${to}/${path.slice(path.lastIndexOf('/') + 1)}`;
             // Never clobber the new location: it is authoritative.
             if (await adapter.exists(dest).catch(() => false)) continue;
             try {
                 await adapter.rename(path, dest);
             } catch (e) {
+                ok = false;
                 await this.logger.appendError('sidecar-migrate-file', e).catch(() => {});
             }
         }
+        return ok;
     }
 
     // Obsidian Sync never delivers the hidden '.obsidian/' to a device with a renamed config
@@ -743,6 +785,8 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         this.embedder.teardown();
         this.orchestrator?.releaseResidentInt8();
         this.modelLoadPromise = null;
+        // SAFETY: Chromium exposes the non-standard performance.memory shape; the
+        // standard lib intentionally does not declare it.
         const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
         void this.logger.append({
             type: 'model-lifecycle',
@@ -1940,6 +1984,8 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         interface PolyfillObserver {
             new(cb: (list: { getEntries(): PerformanceEntry[] }) => void): PerformanceObserver;
         }
+        // SAFETY: older/mobile WebViews may expose a compatible polyfill without
+        // advertising it in the DOM typings; the presence check guards the call.
         const Ctor = (window as unknown as { PerformanceObserver?: PolyfillObserver }).PerformanceObserver;
         if (!Ctor) return;
         try {
@@ -1984,6 +2030,8 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     // iOS can kill the WebView while it is backgrounded, so record state when we lose foreground.
     private wireMemoryPressureHandlers(): void {
         const emit = async (event: MemoryPressureEntry['event']) => {
+            // SAFETY: Chromium-only performance.memory is intentionally absent from
+            // the standard Performance interface; the null check handles other WebViews.
             const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
             const heapMB = heap ? heap.usedJSHeapSize / 1e6 : null;
             let storageMB: number | null = null;
@@ -2131,6 +2179,8 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
                 storageQuotaMB = est.quota != null ? est.quota / 1e6 : null;
             } catch { /* swallow */ }
         }
+        // SAFETY: Chromium-only performance.memory is omitted from the standard
+        // Performance interface; the null check handles platforms without it.
         const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
         const heapMB = heap ? heap.usedJSHeapSize / 1e6 : null;
         const entry: StorageSnapshotEntry = {

@@ -11,6 +11,21 @@ Remotes:
 
 Work on `knotes`. Do not open a PR to upstream unless that is an explicit later decision. Do not install this fork over production K_Notes Seek.
 
+## Branch topology
+
+`knotes` is the default branch of `kalkin7/Obsidian-Seek-knotes`, and it is the only development and release branch. The old `main` branch was removed after the 1.3.2 release (it had been left at upstream `1.1.3` plus fork CI commits and contained no unique content).
+
+| Item | Setting |
+|---|---|
+| Default / development / release branch | `knotes` |
+| Upstream tracking | `upstream/main` (remotes: `origin` = fork, `upstream` = official Seek) |
+| Sync method | `git rebase upstream/main` on `knotes` |
+| Custom patches | commits on `knotes` plus `knotes-patches/*.patch` |
+| Release tags | created on a verified commit of `knotes`, never moved or deleted |
+| Force-push target | `knotes` only, always `--force-with-lease` |
+
+Development history may be rewritten; published history (tags and GitHub Releases) must not be. A tag keeps pointing at the commit that was actually released even after the next rebase changes every `knotes` commit id.
+
 ## Release 1.3.2
 
 Rebased from upstream `1.1.6` onto upstream `1.3.1` and published as the BRAT-compatible GitHub Release `1.3.2`:
@@ -18,7 +33,7 @@ Rebased from upstream `1.1.6` onto upstream `1.3.1` and published as the BRAT-co
 - Release assets: `main.js`, `manifest.json`, and `styles.css` (built by CI)
 - BRAT: **Add Beta plugin** → `kalkin7/Obsidian-Seek-knotes`
 - Upstream `1.3.0` changed the index format, so the first run after upgrading needs **one-time reindex** (pausable from settings).
-- The tag push alone did not start the workflow. It was dispatched manually with `gh workflow run Release --ref 1.3.2`; expect the same and use that fallback.
+- The tag push alone did not start the workflow. It was dispatched manually with `gh workflow run Release --ref 1.3.2`; expect the same and use that fallback (see the BRAT release checklist).
 
 ## Release 1.1.4
 
@@ -28,7 +43,7 @@ The W1/W3 changes are published as the BRAT-compatible GitHub Release `1.1.4`:
 - Release assets: `main.js`, `manifest.json`, and `styles.css`
 - BRAT: **Add Beta plugin** → `kalkin7/Obsidian-Seek-knotes`
 
-The source branch is `knotes`; generated `main.js` remains a release/build artifact and is not tracked in Git. The default `main` branch now carries the active tag-release workflow (`2f4be6a`, synchronized on `knotes` as `e065bea`), so future semver tag pushes from `knotes` publish releases automatically. Release `1.1.4` predates that workflow and was published manually.
+The source branch is `knotes`; generated `main.js` remains a release/build artifact and is not tracked in Git. Release `1.1.4` predates the tag-release workflow and was published manually.
 
 ## Rebase cookbook
 
@@ -36,9 +51,43 @@ From this repository:
 
 ```powershell
 Set-Location "C:\Users\kalkin7\Dev\1_Github\Obsidian-Seek-knotes"
-git fetch upstream
 git switch knotes
+if ($LASTEXITCODE) { throw "cannot switch to knotes" }
+
+git fetch origin --prune --no-tags
+if ($LASTEXITCODE) { throw "origin fetch failed" }
+git fetch upstream --no-tags
+if ($LASTEXITCODE) { throw "upstream fetch failed" }
+
+# Freeze the remote tip BEFORE rewriting anything. This value is the lease used by
+# the later force-push, so a remote change landing after this point makes the push
+# fail instead of being silently overwritten.
+$lease = git rev-parse --verify refs/remotes/origin/knotes
+if ($LASTEXITCODE) { throw "origin/knotes is missing" }
+git merge-base --is-ancestor $lease HEAD
+if ($LASTEXITCODE) { throw "local HEAD is behind origin/knotes; review it first" }
+
+$old = git rev-parse HEAD
+$base = git merge-base HEAD upstream/main
 git rebase upstream/main
+if ($LASTEXITCODE) { throw "rebase failed" }
+```
+
+`--no-tags` keeps upstream's release tags out of this fork's local tag namespace, and the explicit `git switch knotes` matters: the primary working tree is checked out on another branch, and every later command in this document pushes `knotes` regardless of what is checked out.
+
+The lease only exists in the session that captured it. If the session may end before the release, record it and restore the same value instead of recomputing it from the current remote tip:
+
+```powershell
+$lease | Set-Content .git\knotes-lease.txt
+# later session: $lease = Get-Content .git\knotes-lease.txt
+```
+
+After the rebase, verify that the fork's patch set survived before pushing:
+
+```powershell
+git range-diff "$base..$old" "upstream/main..HEAD"
+git log --oneline upstream/main..HEAD
+git diff --stat upstream/main...HEAD
 ```
 
 Expected conflicts when rebasing onto `1.3.x`:
@@ -114,15 +163,81 @@ git -c core.autocrlf=false worktree add --detach ..\..\_worktrees\obsidian-seek-
 
 ## BRAT release checklist
 
-BRAT installs the GitHub Release assets, so a release must use a new tag matching `manifest.json.version` and must attach the CI-built `main.js`, `manifest.json`, and `styles.css`. From `knotes`:
+BRAT installs the GitHub Release assets, so a release must use a new tag matching `manifest.json.version` and must attach the CI-built `main.js`, `manifest.json`, and `styles.css`. Run this from `knotes`, working tree clean, after the rebase cookbook above, in the **same PowerShell session**: `$lease` must be the pre-rebase `origin/knotes` commit this session actually reviewed. A fresh session has no such value — recover the recorded SHA instead of recomputing it from the current remote tip.
 
 ```powershell
-npm test
+git switch knotes
+if ($LASTEXITCODE) { throw "cannot switch to knotes" }
+$dirty = git status --porcelain
+if ($LASTEXITCODE -or $dirty) { throw "working tree is not clean" }
+
+# The lease is the commit reviewed BEFORE the rebase. Never substitute the current
+# origin/knotes here: that would authorise overwriting changes nobody reviewed.
+if (-not $lease) { throw "missing the reviewed lease; restore the recorded SHA first" }
+
+# 1. pick an unused version (higher than upstream and any fork release)
+git show upstream/main:manifest.json
+if ($LASTEXITCODE) { throw "cannot read upstream manifest" }
+git ls-remote --tags --refs origin
+if ($LASTEXITCODE) { throw "cannot list origin tags" }
+git ls-remote --tags --refs upstream
+if ($LASTEXITCODE) { throw "cannot list upstream tags" }
+
+# 2. bump and verify
+npm ci
+if ($LASTEXITCODE) { throw "npm ci failed" }
+npm version <version> --no-git-tag-version
+if ($LASTEXITCODE) { throw "npm version failed" }
 npm run typecheck
+if ($LASTEXITCODE) { throw "typecheck failed" }
+npm test
+if ($LASTEXITCODE) { throw "tests failed" }
 npm run build
-npm version patch
-# npm version updates package.json, manifest.json, and versions.json, then creates the tag
-git push origin knotes --follow-tags
+if ($LASTEXITCODE) { throw "build failed" }
+
+git add package.json package-lock.json manifest.json versions.json
+if ($LASTEXITCODE) { throw "git add failed" }
+$staged = git diff --cached --name-only
+foreach ($f in @('package.json','package-lock.json','manifest.json','versions.json')) {
+    if ($staged -notcontains $f) { throw "not staged: $f" }
+}
+git commit -m "chore: release <version>"
+if ($LASTEXITCODE) { throw "commit failed" }
+git tag <version>
+if ($LASTEXITCODE) { throw "tag creation failed" }
+
+# 3. push only knotes (with the lease frozen before the rebase), then this one tag
+git push --force-with-lease="refs/heads/knotes:$lease" origin HEAD:refs/heads/knotes
+if ($LASTEXITCODE) { throw "branch push rejected; do not publish the tag" }
+git push origin "refs/tags/<version>:refs/tags/<version>"
+if ($LASTEXITCODE) { throw "tag push failed" }
+
+# 4. find the run for this commit. Registration can lag, so poll for a bounded
+# period before dispatching: a blind dispatch would start a second run that tries
+# to recreate the release. A failed lookup aborts instead of looking like "no run".
+$sha = git rev-parse HEAD
+$runId = $null
+for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
+    Start-Sleep -Seconds 5
+    $runId = gh run list --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
+    if ($LASTEXITCODE) { throw "gh run list failed" }
+}
+if (-not $runId) {
+    # still no run after ~60s -> start it against the tag (a branch ref skips the job)
+    gh workflow run release.yml --ref <version>
+    if ($LASTEXITCODE) { throw "dispatch failed" }
+    for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
+        Start-Sleep -Seconds 5
+        $runId = gh run list --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
+        if ($LASTEXITCODE) { throw "gh run list failed" }
+    }
+}
+if (-not $runId) { throw "no release run for $sha" }
+
+# 5. wait for that run to finish, then verify the three assets
+gh run watch $runId --exit-status
+if ($LASTEXITCODE) { throw "release run failed" }
+gh release view <version> --json assets --jq '.assets[].name'
 ```
 
-The tag starts `.github/workflows/release.yml`, which publishes the release automatically after CI tests and builds the three assets. If a tag push does not create a run, start the same workflow manually with `gh workflow run Release --ref <version>`. Verify the release assets, then add `kalkin7/Obsidian-Seek-knotes` to BRAT. Keep the plugin id `seek`, and never reuse an already-published version. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. The fork's release is intentionally separate from upstream and must not overwrite the production K_Notes installation.
+Every step is checked because PowerShell does not stop on a failed native command by default; an unchecked rejected branch push would otherwise let the tag push and the release go ahead, and an unchecked `git add` could commit `npm version`'s partial staging without the package-version updates. Never use `git push --tags`: this fork must not create tags it did not release, and must never move or delete a published tag. If the branch push is rejected, stop and re-check `origin/knotes` instead of pushing the tag. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. Keep the plugin id `seek`, and never overwrite the production K_Notes installation.

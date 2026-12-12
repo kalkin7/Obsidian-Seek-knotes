@@ -1,4 +1,4 @@
-From 3b2d25abc334772d0586f81ea671c2789cab1f39 Mon Sep 17 00:00:00 2001
+From f9615ec9792ae58783255e01a4449db499571f99 Mon Sep 17 00:00:00 2001
 From: kalkin7 <kalkin7@gmail.com>
 Date: Wed, 2 Sep 2026 14:00:39 +0900
 Subject: [PATCH] feat: allow custom sidecar index folder
@@ -10,8 +10,8 @@ Subject: [PATCH] feat: allow custom sidecar index folder
  src/settings-tab.ts      | 30 +++++++++++++-
  src/sidecar-path.test.ts | 74 +++++++++++++++++++++++++++++++++
  src/sidecar-path.ts      | 88 ++++++++++++++++++++++++++++++++++++++++
- src/types.ts             | 28 +++++++++----
- 7 files changed, 303 insertions(+), 23 deletions(-)
+ src/types.ts             | 26 ++++++++----
+ 7 files changed, 302 insertions(+), 22 deletions(-)
  create mode 100644 src/sidecar-path.test.ts
  create mode 100644 src/sidecar-path.ts
 
@@ -58,7 +58,7 @@ index 5b5578e..b1b1075 100644
 +
 +The tag starts `.github/workflows/release.yml`, which creates a draft release. Review and publish that draft; then add `kalkin7/Obsidian-Seek-knotes` to BRAT. Keep the plugin id `seek`, and never reuse an already-published version. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. The fork's release is intentionally separate from upstream and must not overwrite the production K_Notes installation.
 diff --git a/src/main.ts b/src/main.ts
-index b2dc05c..5d9d471 100644
+index 6d30efa..d77ac2b 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -22,6 +22,7 @@ import { LocalEmbedder, LOCAL_MODEL, LEGACY_ENGLISH_MODEL_ID, EMBEDDING_DIM } fr
@@ -66,10 +66,10 @@ index b2dc05c..5d9d471 100644
  import { pluginIdentity, identityMatches, identityFromMeta } from './identity';
  import { sweepOrphanTmpFiles } from './sidecar';
 +import { ensureVaultDirRecursive, readSidecarLastDir, resolveSidecarPath, selectSidecarArtifactPaths, writeSidecarLastDir } from './sidecar-path';
- import type { SeekSettings, IndexCompleteEntry, ModelDeliveryEntry } from './types';
+ import type { SeekSettings, IndexCompleteEntry, ModelDeliveryEntry, SearchEntry, ScoredChunk, Device } from './types';
  import { DEFAULT_SETTINGS, migrateSettings } from './types';
  import { IndexStore, indexDbPrefix } from './index-store';
-@@ -339,6 +340,7 @@ export default class SeekPlugin extends Plugin {
+@@ -420,6 +421,7 @@ export default class SeekPlugin extends Plugin {
          // its own vault-scoped localStorage; not in the public typings, hence
          // the cast. Vault name fallback keeps a (rename-fragile) scope if a
          // future Obsidian drops appId.
@@ -77,7 +77,7 @@ index b2dc05c..5d9d471 100644
          const appId = (this.app as unknown as { appId?: string }).appId;
          const vaultScope = appId ?? this.app.vault.getName();
          // Scope the DB by PLUGIN id too (indexDbPrefix), not just the vault, so a
-@@ -464,7 +466,34 @@ export default class SeekPlugin extends Plugin {
+@@ -554,7 +556,34 @@ export default class SeekPlugin extends Plugin {
                      && legacySidecarDir && legacySidecarDir !== sidecarIndexDir) {
                      await this.migrateSidecarFiles(legacySidecarDir, sidecarIndexDir);
                  }
@@ -113,7 +113,7 @@ index b2dc05c..5d9d471 100644
                  // Version-identity gate BEFORE any catch-up: if the local index was
                  // built under a different chunker/model/revision/dim than this build,
                  // it is stale — hydrate from a matching peer (embed-free) / desktop-
-@@ -635,6 +664,8 @@ export default class SeekPlugin extends Plugin {
+@@ -731,6 +760,8 @@ export default class SeekPlugin extends Plugin {
          // readable text list (rank/score/path/excerpt); `format=json` emits the
          // machine shape (path/title/score/excerpt), matching the predecessor
          // plugin so the same parsing works.
@@ -122,7 +122,7 @@ index b2dc05c..5d9d471 100644
          const registerCliHandler = (this as unknown as {
              registerCliHandler?: (
                  id: string,
-@@ -855,31 +886,43 @@ export default class SeekPlugin extends Plugin {
+@@ -990,31 +1021,43 @@ export default class SeekPlugin extends Plugin {
      // Hidden literal path by default; the vault-root visible folder only when a
      // split-config Obsidian Sync user opts in (see maybeSteerSidecarLocation).
      private resolveSidecarIndexDir(): string {
@@ -178,7 +178,7 @@ index b2dc05c..5d9d471 100644
      }
  
      // Steer the lone unreachable case to the visible folder: Obsidian Sync + a
-@@ -935,6 +978,8 @@ export default class SeekPlugin extends Plugin {
+@@ -1074,6 +1117,8 @@ export default class SeekPlugin extends Plugin {
          if (!shouldUnloadEmbedder(reason, gate)) return;
          this.embedder.teardown();
          this.modelLoadPromise = null;
@@ -187,7 +187,7 @@ index b2dc05c..5d9d471 100644
          const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
          void this.logger.append({
              type: 'model-lifecycle',
-@@ -989,6 +1034,8 @@ export default class SeekPlugin extends Plugin {
+@@ -1129,6 +1174,8 @@ export default class SeekPlugin extends Plugin {
                  // `?<ts>` cache-buster (seen in the app-local probe) —
                  // strip it so transformers.js path-joins
                  // `<base>/onnx/model_*.onnx` cleanly.
@@ -196,7 +196,7 @@ index b2dc05c..5d9d471 100644
                  const ra = this.app.vault.adapter as unknown as { getResourcePath?: (p: string) => string };
                  const localBase = LOCAL_MODEL.enabled && ra.getResourcePath
                      ? ra.getResourcePath(LOCAL_MODEL.vaultRelPath).split('?')[0].replace(/\/+$/, '')
-@@ -2219,6 +2266,8 @@ export default class SeekPlugin extends Plugin {
+@@ -2675,6 +2722,8 @@ export default class SeekPlugin extends Plugin {
          interface PolyfillObserver {
              new(cb: (list: { getEntries(): PerformanceEntry[] }) => void): PerformanceObserver;
          }
@@ -205,7 +205,7 @@ index b2dc05c..5d9d471 100644
          const Ctor = (window as unknown as { PerformanceObserver?: PolyfillObserver }).PerformanceObserver;
          if (!Ctor) return;
          try {
-@@ -2231,6 +2280,8 @@ export default class SeekPlugin extends Plugin {
+@@ -2687,6 +2736,8 @@ export default class SeekPlugin extends Plugin {
                      // one reading 'unknown'). The useful pair is one level up:
                      // `entry.name` says WHICH FRAME ('self' vs a descendant iframe),
                      // and TaskAttributionTiming's container* fields name that frame.
@@ -214,7 +214,7 @@ index b2dc05c..5d9d471 100644
                      const attrSrc = entry as unknown as {
                          attribution?: Array<{
                              name?: string; containerType?: string;
-@@ -2276,6 +2327,8 @@ export default class SeekPlugin extends Plugin {
+@@ -2732,6 +2783,8 @@ export default class SeekPlugin extends Plugin {
      // lets us correlate "session ended abruptly" with "heap was at 240 MB".
      private wireMemoryPressureHandlers(): void {
          const emit = async (event: MemoryPressureEntry['event']) => {
@@ -223,7 +223,7 @@ index b2dc05c..5d9d471 100644
              const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
              const heapMB = heap ? heap.usedJSHeapSize / 1e6 : null;
              let storageMB: number | null = null;
-@@ -2386,6 +2439,8 @@ export default class SeekPlugin extends Plugin {
+@@ -2842,6 +2895,8 @@ export default class SeekPlugin extends Plugin {
              // (returns `app://local/...`) and Capacitor mobile (returns
              // `capacitor://localhost/...`). Either is the platform-correct
              // URL the iframe would need to use in Phase 3.
@@ -232,7 +232,7 @@ index b2dc05c..5d9d471 100644
              const ra = adapter as unknown as { getResourcePath?: (p: string) => string };
              url = ra.getResourcePath ? ra.getResourcePath(PROBE_PATH) : '';
          } catch (e) {
-@@ -2442,6 +2497,8 @@ export default class SeekPlugin extends Plugin {
+@@ -2898,6 +2953,8 @@ export default class SeekPlugin extends Plugin {
                  storageQuotaMB = est.quota != null ? est.quota / 1e6 : null;
              } catch { /* swallow */ }
          }
@@ -242,18 +242,18 @@ index b2dc05c..5d9d471 100644
          const heapMB = heap ? heap.usedJSHeapSize / 1e6 : null;
          const entry: StorageSnapshotEntry = {
 diff --git a/src/settings-tab.ts b/src/settings-tab.ts
-index 3447dff..c62a762 100644
+index 5e8eae3..168c595 100644
 --- a/src/settings-tab.ts
 +++ b/src/settings-tab.ts
 @@ -19,6 +19,7 @@ import type SeekPlugin from './main';
  import type { IndexStats, ModelStatus } from './main';
- import type { AltOpenLocation, SidecarIndexLocation } from './types';
+ import type { AltOpenLocation, Device, SidecarIndexLocation } from './types';
  import { DEFAULT_SETTINGS, MATCH_STRENGTH_MIN_NOTES } from './types';
 +import { parseSidecarCustomPath } from './sidecar-path';
  import {
      getBackendOverride, setBackendOverride, isWebgpuDemoted, clearWebgpuDemoted,
      type BackendChoice,
-@@ -279,16 +280,43 @@ export class SeekSettingTab extends PluginSettingTab {
+@@ -334,16 +335,43 @@ export class SeekSettingTab extends PluginSettingTab {
          const locRoot = locList.createEl('li');
          locRoot.createEl('strong', { text: 'Vault root: ' });
          locRoot.createSpan({ text: 'a visible "Seek Index" folder will appear in your vault. Choose this only if you use Obsidian Sync with a mobile or tablet override config folder.' });
@@ -473,10 +473,10 @@ index 0000000..0186995
 +    }
 +}
 diff --git a/src/types.ts b/src/types.ts
-index 6d2ec07..1550c8f 100644
+index 1381972..cfd2767 100644
 --- a/src/types.ts
 +++ b/src/types.ts
-@@ -531,12 +531,20 @@ export interface SeekSettings {
+@@ -602,12 +602,20 @@ export interface SeekSettings {
      // under uniform config. 'visible' = a vault-root 'Seek Index/' folder — the
      // one location that survives Obsidian Sync + a *renamed* config folder
      // (the renamed-config device never receives '.obsidian/' over Sync), at the
@@ -501,7 +501,7 @@ index 6d2ec07..1550c8f 100644
      // Settings-schema revision, persisted in data.json so onload can run
      // one-time migrations. Rev 2 = the 2026-06-09 bound-norm switch: persisted
      // pre-bound denseWeight values (0.90/0.92, empirical-max scale) are on a
-@@ -571,7 +579,8 @@ export type AltOpenLocation = 'tab' | 'split' | 'window';
+@@ -642,7 +650,8 @@ export type AltOpenLocation = 'tab' | 'split' | 'window';
  // 'config'  = hidden literal '.obsidian/plugins/seek/index' (default; covers
  //             iCloud/Syncthing at any config naming + Obsidian Sync uniform config)
  // 'visible' = vault-root 'Seek Index/' (the Obsidian-Sync-renamed-config carve-out)
@@ -511,19 +511,17 @@ index 6d2ec07..1550c8f 100644
  
  export const DEFAULT_SETTINGS: SeekSettings = {
      denseWeight: 0.85,         // BOUND-NORM scale dense weight; mirrors DEFAULT_RANKING_CONFIG.alpha. Raised 0.80→0.85 (2026-06-27 re-eval): de-franken made BM25 more assertive, so a fixed α=0.80 over-weighted lexical; 0.85 is a cross-corpus win (Example Vault flat-to-+, BEIR +0.01–0.02). Migrated via rev 8. (NOT the 0.92 empirical-max point)
-@@ -595,8 +604,9 @@ export const DEFAULT_SETTINGS: SeekSettings = {
-     showHotkeyHints: true,     // ON: show the modal footer keyboard-hint bar + result counter; OFF = full-results-only modal
+@@ -669,7 +678,8 @@ export const DEFAULT_SETTINGS: SeekSettings = {
      altOpenLocation: 'tab',    // ⌘/Ctrl open target (tab/split/window); 'tab' preserves the historical background-new-tab fan-out. New key, no migration: Object.assign backfills
+     searchEventRelay: false,   // OFF (hidden): workspace-event relay for a companion logger plugin; set true in data.json to enable — see field comment
      sidecarEnabled: true,      // ON (hidden) per the 2026-06-19 ratification; vault-file index persistence for iOS-eviction survival + cross-device sync; only Index location stays user-facing; seeds on next reindex — see field comment
 -    sidecarIndexLocation: 'config', // hidden literal '.obsidian/plugins/seek/index'; 'visible' = vault-root 'Seek Index/' for split-config Obsidian Sync; see field comment
--    settingsRev: 9,            // current schema rev; bump alongside a migration in main.ts onload (rev 9 = 2026-07-16 Recency High half-life 270→90)
-+    sidecarIndexLocation: 'config', // hidden literal '.obsidian/plugins/seek/index'; 'visible' = vault-root 'Seek Index/'; 'custom' = sidecarIndexCustomPath
-+    sidecarIndexCustomPath: '9_system/seek-index', // useful K_Notes destination; existing installs remain on config
-+    settingsRev: 9,            // current schema rev; custom-path is additive and uses Object.assign backfill
++    sidecarIndexLocation: 'config', // hidden literal '.obsidian/plugins/seek/index'; 'visible' = vault-root 'Seek Index/' for split-config Obsidian Sync; 'custom' = sidecarIndexCustomPath (K_Notes fork); see field comment
++    sidecarIndexCustomPath: '9_system/seek-index', // K_Notes fork: vault-relative destination used when sidecarIndexLocation is 'custom'; existing installs remain on config
+     settingsRev: 13,           // current schema rev; bump alongside a migration in main.ts onload (rev 13 = 2026-11-12 Balanced dropdown 0.80 → 0.85 repair)
  };
  
- // One-time settings migrations, keyed on the persisted settingsRev. Applied to the
-@@ -726,6 +736,8 @@ export interface HeapMB {
+@@ -842,6 +852,8 @@ export interface HeapMB {
  // { mb: null, available: false } — every "Heap Δ" field in the report is
  // blank there. See MemorySnapshot below for the iOS-friendly proxy.
  export function snapshotHeap(): HeapMB {
@@ -532,7 +530,7 @@ index 6d2ec07..1550c8f 100644
      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
      if (!mem) return { mb: null, available: false };
      return { mb: mem.usedJSHeapSize / 1e6, available: true };
-@@ -753,7 +765,7 @@ export async function snapshotMemory(): Promise<MemorySnapshot> {
+@@ -869,7 +881,7 @@ export async function snapshotMemory(): Promise<MemorySnapshot> {
      if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
          try {
              const est = await navigator.storage.estimate();
@@ -542,5 +540,5 @@ index 6d2ec07..1550c8f 100644
      }
      return {
 -- 
-2.55.0.windows.3
+2.55.0.windows.5
 

@@ -1,6 +1,8 @@
 # K_Notes Seek fork
 
-This repository is a rebase-friendly fork of [Seek](https://github.com/ryan-manor/Obsidian-Seek) for the K_Notes integration plan. It keeps the plugin id `seek`; the current K_Notes release is `1.1.6`.
+This repository is a rebase-friendly fork of [Seek](https://github.com/ryan-manor/Obsidian-Seek) for the K_Notes integration plan. It keeps the plugin id `seek`; the fork now tracks upstream `1.3.1` and the current fork release is `1.3.2`.
+
+Upstream `1.3.0` changed the index format: the first run after this upgrade needs a **one-time reindex** (it can be paused from settings).
 
 Remotes:
 
@@ -24,13 +26,20 @@ The source branch is `knotes`; generated `main.js` remains a release/build artif
 From this repository:
 
 ```powershell
-Set-Location "C:\Users\manager\Dev\Obsidian-Seek-knotes"
+Set-Location "C:\Users\kalkin7\Dev\1_Github\Obsidian-Seek-knotes"
 git fetch upstream
 git switch knotes
 git rebase upstream/main
 ```
 
-The expected conflict area is `src/chunker.ts`, in `parseFrontmatter`. Preserve both parser fixes when resolving conflicts:
+Expected conflicts when rebasing onto `1.3.x`:
+
+- `manifest.json`, `package.json`, `package-lock.json`, `versions.json` in the replayed fork release commits. These are version-number-only conflicts: resolve them with `git checkout --ours -- <file>` so upstream's version wins, and bump the fork version once at the end instead of replaying historical fork versions.
+- `CHANGELOG.md`: keep upstream's release sections and re-add the fork's custom-release section below them.
+- `src/main.ts` and `src/types.ts` around the `sidecar-path` hooks. Keep upstream's imports, field comments, and `settingsRev`, and add `sidecarIndexCustomPath` on top.
+- `src/chunker.ts` in `parseFrontmatter` (W1/W3). This did not conflict against `1.3.1`, but it is still the expected area.
+
+Preserve both parser fixes when resolving chunker conflicts:
 
 - W1 keeps the list-item expression `^\s+-\s*(.+)\r?$` so CRLF YAML alias lists retain values such as `엘지유플러스`.
 - W3 keeps `yaml.split(/\r?\n/)` and the Unicode-key expression `^[\p{L}\p{N}_-]+:\s*(.*)\r?$` with the `u` flag, so Hangul property keys persist alongside ASCII keys.
@@ -44,14 +53,17 @@ git rebase --continue
 
 ## Exporting patches
 
-After rebasing, regenerate the exported patches from the upstream baseline. Remove stale patch files first if the commit set changed, then run:
+After rebasing, regenerate the exported patches from the upstream baseline. Remove stale patch files first if the commit set changed, then export only the code commits (release, CI, and docs commits are not exported):
 
 ```powershell
 Remove-Item .\knotes-patches\*.patch -ErrorAction SilentlyContinue
-git format-patch upstream/main --output-directory knotes-patches
+git format-patch <W1>^..<W3> --output-directory knotes-patches
+git format-patch -1 <sidecar-feat> --output-directory .\_tmp_patch
+git format-patch -1 <sidecar-case-fix> --output-directory .\_tmp_patch2
+# rename the two single-commit patches to 0003 and 0004, then delete the temp folders
 ```
 
-The tracked `knotes-patches/` directory contains the W1/W3 parser patches and the custom sidecar-path patches (`0005`/`0006`). Keep it synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
+The tracked `knotes-patches/` directory contains the W1/W3 parser patches and the custom sidecar-path patches (`0003`/`0004`). Keep it synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
 
 ## What the patches fix
 
@@ -81,6 +93,15 @@ Do not use `vault=K_Notes` or the `obsidian` search command as part of this fork
 Seek's Index settings now have a `Custom vault folder` option. Enter a vault-relative path such as `9_system/seek-index` in `sidecarIndexCustomPath`; absolute paths, `..`, and `.obsidian` (case-insensitive) are rejected. Existing `config` and `visible` choices are unchanged. The selected directory is captured on reload, and Seek moves the previous sidecar files before hydrate when possible, so changing the location does not require re-embedding. The sidecar file format and `search.ts`/`sidecar.ts` contracts are unchanged.
 
 This feature is intentionally isolated to `src/sidecar-path.ts` plus small hooks in `types.ts`, `settings-tab.ts`, and `main.ts`. When rebasing, resolve conflicts in those hooks while keeping upstream changes in the surrounding code. Do not hand-edit `knotes-patches/`; regenerate it from the resulting commits.
+
+## Verification notes
+
+- Run the suite on a checkout with `core.autocrlf=false`. This machine has a system-wide `core.autocrlf=true`, so a normal checkout gives the fixtures CRLF line endings and `src/atoms.test.ts` plus `src/token-budget.test.ts` fail (13 tests) on upstream `1.3.1` as well. With LF fixtures all 1400 tests pass.
+
+```powershell
+# one-off LF verification worktree
+git -c core.autocrlf=false worktree add --detach ..\..\_worktrees\obsidian-seek-knotes\verify-lf-1.3.1 knotes
+```
 
 ## BRAT release checklist
 

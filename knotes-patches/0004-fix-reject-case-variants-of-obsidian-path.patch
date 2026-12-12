@@ -1,4 +1,4 @@
-From c0c8c1163cc3a848a5cd66c7ed1e00c7a6d0820c Mon Sep 17 00:00:00 2001
+From 4b8c389a9e653c59bb0a2061000d000ed35698a6 Mon Sep 17 00:00:00 2001
 From: kalkin7 <kalkin7@gmail.com>
 Date: Wed, 2 Sep 2026 14:13:56 +0900
 Subject: [PATCH] fix: reject case variants of obsidian path
@@ -34,5 +34,5 @@ index 0186995..cbef0fc 100644
  
  /** Resolve a persisted location, with malformed runtime data safely on config. */
 -- 
-2.55.0.windows.3
+2.55.0.windows.5
 

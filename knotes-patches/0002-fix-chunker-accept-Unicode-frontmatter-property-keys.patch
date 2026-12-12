@@ -1,7 +1,7 @@
-From 019184639a9e05bf584edf5ff88386ac6c872a6c Mon Sep 17 00:00:00 2001
+From 115266d6321eb2965db1e6186a608c0966f77f6f Mon Sep 17 00:00:00 2001
 From: kalkin7 <kalkin7@gmail.com>
 Date: Tue, 1 Sep 2026 11:41:27 +0900
-Subject: [PATCH 2/4] fix(chunker): accept Unicode frontmatter property keys
+Subject: [PATCH 2/2] fix(chunker): accept Unicode frontmatter property keys
  (W3)
 
 ---
@@ -10,10 +10,10 @@ Subject: [PATCH 2/4] fix(chunker): accept Unicode frontmatter property keys
  2 files changed, 25 insertions(+), 2 deletions(-)
 
 diff --git a/src/chunker.test.ts b/src/chunker.test.ts
-index 641dcd8..2b16e03 100644
+index 9d22bcf..2078f87 100644
 --- a/src/chunker.test.ts
 +++ b/src/chunker.test.ts
-@@ -697,3 +697,23 @@ describe('MarkdownChunker — CRLF YAML alias lists (W1)', () => {
+@@ -727,3 +727,23 @@ describe('MarkdownChunker — CRLF YAML alias lists (W1)', () => {
          expect(chunk.metadata.aliases).toContain('엘지유플러스');
      });
  });
@@ -38,10 +38,10 @@ index 641dcd8..2b16e03 100644
 +    });
 +});
 diff --git a/src/chunker.ts b/src/chunker.ts
-index 79f0071..40ac2c1 100644
+index dc9fb42..4b04b1c 100644
 --- a/src/chunker.ts
 +++ b/src/chunker.ts
-@@ -513,11 +513,14 @@ export class MarkdownChunker {
+@@ -566,11 +566,14 @@ export class MarkdownChunker {
  // YAML parser would balloon the bundle by ~50 KB.
  function parseFrontmatter(yaml: string): Record<string, unknown> {
      const result: Record<string, unknown> = {};
@@ -59,5 +59,5 @@ index 79f0071..40ac2c1 100644
          const key = m[1];
          const valueStr = m[2].trim();
 -- 
-2.55.0.windows.3
+2.55.0.windows.5
 

@@ -119,13 +119,24 @@ After rebasing, regenerate the exported patches from the upstream baseline. Remo
 
 ```powershell
 Remove-Item .\knotes-patches\*.patch -ErrorAction SilentlyContinue
-git format-patch <W1>^..<W3> --output-directory knotes-patches
-git format-patch -1 <sidecar-feat> --output-directory .\_tmp_patch
-git format-patch -1 <sidecar-case-fix> --output-directory .\_tmp_patch2
+git format-patch <W1>^..<W3> --output-directory knotes-patches -- src
+git format-patch -1 <sidecar-feat> --output-directory .\_tmp_patch -- src
+git format-patch -1 <sidecar-case-fix> --output-directory .\_tmp_patch2 -- src
 # rename the two single-commit patches to 0003 and 0004, then delete the temp folders
 ```
 
-The tracked `knotes-patches/` directory contains the W1/W3 parser patches and the custom sidecar-path patches (`0003`/`0004`). Keep it synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
+The `-- src` path filter is required: without it the sidecar patch also carries the fork-only `KNOTES.md` edit, and the whole set then fails to apply to a clean upstream tree. Verify the set before committing it:
+
+```powershell
+git worktree add --detach ..\..\_worktrees\obsidian-seek-knotes\patch-check upstream/main
+foreach ($p in Get-ChildItem .\knotes-patches\*.patch | Sort-Object Name) {
+    git -C ..\..\_worktrees\obsidian-seek-knotes\patch-check apply $p.FullName
+    if ($LASTEXITCODE) { throw "patch does not apply: $($p.Name)" }
+}
+git worktree remove --force ..\..\_worktrees\obsidian-seek-knotes\patch-check
+```
+
+The tracked `knotes-patches/` directory contains the W1/W3 parser patches and the custom sidecar-path patches (`0003`/`0004`). They are limited to `src/` so the four apply in order to a clean `upstream/main`, producing the fork's parser fixes and the custom sidecar folder; fork-only documents and CI/docs churn are intentionally not exported. Keep the set synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
 
 ## What the patches fix
 

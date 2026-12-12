@@ -4,59 +4,15 @@ Date: Wed, 2 Sep 2026 14:00:39 +0900
 Subject: [PATCH] feat: allow custom sidecar index folder
 
 ---
- .github/workflows/ci.yml |  2 +-
- KNOTES.md                | 21 ++++++++++
  src/main.ts              | 83 +++++++++++++++++++++++++++++++------
  src/settings-tab.ts      | 30 +++++++++++++-
  src/sidecar-path.test.ts | 74 +++++++++++++++++++++++++++++++++
  src/sidecar-path.ts      | 88 ++++++++++++++++++++++++++++++++++++++++
  src/types.ts             | 26 ++++++++----
- 7 files changed, 302 insertions(+), 22 deletions(-)
+ 5 files changed, 280 insertions(+), 21 deletions(-)
  create mode 100644 src/sidecar-path.test.ts
  create mode 100644 src/sidecar-path.ts
 
-diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index fa88966..7939063 100644
---- a/.github/workflows/ci.yml
-+++ b/.github/workflows/ci.yml
-@@ -2,7 +2,7 @@ name: CI
- 
- on:
-   push:
--    branches: [main]
-+    branches: [main, knotes]
-   pull_request:
- 
- jobs:
-diff --git a/KNOTES.md b/KNOTES.md
-index 5b5578e..b1b1075 100644
---- a/KNOTES.md
-+++ b/KNOTES.md
-@@ -75,3 +75,24 @@ The 1.1.4 source and build were verified, and the isolated test-vault live check
- ```
- 
- Do not use `vault=K_Notes` or the `obsidian` search command as part of this fork's verification.
-+
-+## Custom sidecar index folder
-+
-+Seek's Index settings now have a `Custom vault folder` option. Enter a vault-relative path such as `9_system/seek-index` in `sidecarIndexCustomPath`; absolute paths, `..`, and `.obsidian` are rejected. Existing `config` and `visible` choices are unchanged. The selected directory is captured on reload, and Seek moves the previous sidecar files before hydrate when possible, so changing the location does not require re-embedding. The sidecar file format and `search.ts`/`sidecar.ts` contracts are unchanged.
-+
-+This feature is intentionally isolated to `src/sidecar-path.ts` plus small hooks in `types.ts`, `settings-tab.ts`, and `main.ts`. When rebasing, resolve conflicts in those hooks while keeping upstream changes in the surrounding code. Do not hand-edit `knotes-patches/`; regenerate it from the resulting commits.
-+
-+## BRAT release checklist
-+
-+BRAT installs the GitHub Release assets, so a release must use a new tag matching `manifest.json.version` and must attach the CI-built `main.js`, `manifest.json`, and `styles.css`. From `knotes`:
-+
-+```powershell
-+npm test
-+npm run typecheck
-+npm run build
-+npm version patch
-+# npm version updates package.json, manifest.json, and versions.json, then creates the tag
-+git push origin knotes --follow-tags
-+```
-+
-+The tag starts `.github/workflows/release.yml`, which creates a draft release. Review and publish that draft; then add `kalkin7/Obsidian-Seek-knotes` to BRAT. Keep the plugin id `seek`, and never reuse an already-published version. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. The fork's release is intentionally separate from upstream and must not overwrite the production K_Notes installation.
 diff --git a/src/main.ts b/src/main.ts
 index 6d30efa..d77ac2b 100644
 --- a/src/main.ts

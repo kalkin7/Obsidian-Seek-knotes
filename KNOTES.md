@@ -33,7 +33,7 @@ Rebased from upstream `1.1.6` onto upstream `1.3.1` and published as the BRAT-co
 - Release assets: `main.js`, `manifest.json`, and `styles.css` (built by CI)
 - BRAT: **Add Beta plugin** → `kalkin7/Obsidian-Seek-knotes`
 - Upstream `1.3.0` changed the index format, so the first run after upgrading needs **one-time reindex** (pausable from settings).
-- The tag push alone did not start the workflow. It was dispatched manually with `gh workflow run Release --ref 1.3.2`; expect the same and use that fallback (see the BRAT release checklist).
+- The `1.3.2` tag push did not start a workflow: Actions event delivery was broken at the time (see Verification notes). It was dispatched manually with `gh workflow run Release --ref 1.3.2 -R kalkin7/Obsidian-Seek-knotes`. Automatic tag delivery has not been re-verified since the repair, so keep the dispatch fallback.
 
 ## Release 1.1.4
 
@@ -73,7 +73,11 @@ git rebase upstream/main
 if ($LASTEXITCODE) { throw "rebase failed" }
 ```
 
-`--no-tags` keeps upstream's release tags out of this fork's local tag namespace, and the explicit `git switch knotes` matters: the primary working tree is checked out on another branch, and every later command in this document pushes `knotes` regardless of what is checked out.
+`--no-tags` keeps upstream's release tags out of this fork's local tag namespace, and the explicit `git switch knotes` matters: a checkout may be left on another branch (the primary worktree can lag behind `origin/knotes`), while every later command in this document pushes `knotes` regardless of what is checked out. Confirm the branch before continuing:
+
+```powershell
+if ((git branch --show-current) -ne 'knotes') { throw "not on knotes" }
+```
 
 The lease only exists in the session that captured it. If the session may end before the release, record it and restore the same value instead of recomputing it from the current remote tip:
 
@@ -161,13 +165,40 @@ This feature is intentionally isolated to `src/sidecar-path.ts` plus small hooks
 git -c core.autocrlf=false worktree add --detach ..\..\_worktrees\obsidian-seek-knotes\verify-lf-1.3.1 knotes
 ```
 
+- GitHub Actions push and tag triggers stopped firing on this repository: until 2026-12-12 all three runs in the repository history were manual `workflow_dispatch`, and `CI` had never run since it was added. Re-registering Actions restored **branch** event delivery: verification push produced successful CI run `48982559113`. Automatic **tag** delivery has not been re-tested and must not be tested by moving or recreating `1.3.2`.
+
+This is historical administrator remediation, not part of a normal release. It disables Actions repository-wide, so record the current policy first and restore it afterwards:
+
+```powershell
+$repo = 'repos/kalkin7/Obsidian-Seek-knotes'
+gh api "$repo/actions/permissions"
+if ($LASTEXITCODE) { throw "cannot read actions permissions" }
+
+gh api -X PUT "$repo/actions/permissions" -F enabled=false
+if ($LASTEXITCODE) { throw "failed to disable Actions; still enabled?" }
+
+gh api -X PUT "$repo/actions/permissions" -F enabled=true
+if ($LASTEXITCODE) { throw "failed to re-enable Actions; repository is still disabled" }
+
+# Confirm Actions and the original policy are back
+gh api "$repo/actions/permissions"
+gh api "$repo/actions/workflows" --jq '.workflows[] | "\(.name): \(.state)"'
+```
+
+- The same outage originally affected the `1.3.2` tag push. If a tag push produces no run after a future change, use the dispatch step in the release checklist below rather than re-tagging.
+
 ## BRAT release checklist
 
 BRAT installs the GitHub Release assets, so a release must use a new tag matching `manifest.json.version` and must attach the CI-built `main.js`, `manifest.json`, and `styles.css`. Run this from `knotes`, working tree clean, after the rebase cookbook above, in the **same PowerShell session**: `$lease` must be the pre-rebase `origin/knotes` commit this session actually reviewed. A fresh session has no such value — recover the recorded SHA instead of recomputing it from the current remote tip.
 
+This repository's `gh` default resolves to `upstream` (`remote.upstream.gh-resolved = base`), so **every** `gh` command below passes `-R kalkin7/Obsidian-Seek-knotes`. Without it, `gh release view` and `gh workflow run` act on the official Seek repository.
+
 ```powershell
+$repo = 'kalkin7/Obsidian-Seek-knotes'
+
 git switch knotes
 if ($LASTEXITCODE) { throw "cannot switch to knotes" }
+if ((git branch --show-current) -ne 'knotes') { throw "not on knotes" }
 $dirty = git status --porcelain
 if ($LASTEXITCODE -or $dirty) { throw "working tree is not clean" }
 
@@ -219,25 +250,29 @@ $sha = git rev-parse HEAD
 $runId = $null
 for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
     Start-Sleep -Seconds 5
-    $runId = gh run list --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
+    $runId = gh run list -R $repo --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
     if ($LASTEXITCODE) { throw "gh run list failed" }
 }
 if (-not $runId) {
     # still no run after ~60s -> start it against the tag (a branch ref skips the job)
-    gh workflow run release.yml --ref <version>
+    gh workflow run release.yml -R $repo --ref <version>
     if ($LASTEXITCODE) { throw "dispatch failed" }
     for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
         Start-Sleep -Seconds 5
-        $runId = gh run list --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
+        $runId = gh run list -R $repo --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
         if ($LASTEXITCODE) { throw "gh run list failed" }
     }
 }
 if (-not $runId) { throw "no release run for $sha" }
 
-# 5. wait for that run to finish, then verify the three assets
-gh run watch $runId --exit-status
+# 5. wait for that run to finish, then verify all three assets are present
+gh run watch $runId -R $repo --exit-status
 if ($LASTEXITCODE) { throw "release run failed" }
-gh release view <version> --json assets --jq '.assets[].name'
+$assets = gh release view <version> -R $repo --json assets --jq '.assets[].name'
+if ($LASTEXITCODE) { throw "cannot read release assets" }
+foreach ($a in @('main.js','manifest.json','styles.css')) {
+    if ($assets -notcontains $a) { throw "missing release asset: $a" }
+}
 ```
 
 Every step is checked because PowerShell does not stop on a failed native command by default; an unchecked rejected branch push would otherwise let the tag push and the release go ahead, and an unchecked `git add` could commit `npm version`'s partial staging without the package-version updates. Never use `git push --tags`: this fork must not create tags it did not release, and must never move or delete a published tag. If the branch push is rejected, stop and re-check `origin/knotes` instead of pushing the tag. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. Keep the plugin id `seek`, and never overwrite the production K_Notes installation.

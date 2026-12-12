@@ -2,6 +2,24 @@
 
 All notable changes to Seek are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased (K_Notes fork)
+
+### Changed
+- The release workflow now also verifies, immediately before publishing, that the tag still resolves to the commit that was built, and aborts when it no longer does. This applies to releases after `1.3.2`.
+
+## 1.3.2 (K_Notes fork)
+
+Fork release: rebased onto upstream `1.3.1` from the fork's `1.1.6` release. The upstream changes are described in upstream's `1.3.0`/`1.3.1` sections below; this entry records only what the fork adds on top.
+
+**This update needs a one-time reindex**, because upstream `1.3.0` changed the index format and replaced ONNX Runtime's WebGPU path with Seek's own GPU engine.
+
+### Changed
+- The fork's three custom changes survived the rebase unchanged: W1 CRLF alias lists and W3 Unicode frontmatter keys in `src/chunker.ts`, and the custom sidecar index folder (`src/sidecar-path.ts` plus hooks in `types.ts`, `settings-tab.ts`, and `main.ts`).
+- Fork version moved to `1.3.2`, above upstream's latest `1.3.1`, because the fork had already published `1.1.4` through `1.1.6`; upstream itself went from `1.1.3` straight to `1.2.0`.
+
+### Added
+- The fork's GitHub Release is published by CI from a version tag, with `manifest.json` and `styles.css` attached next to `main.js`.
+
 ## 1.3.1
 
 ### Fixed

@@ -28,7 +28,7 @@ Development history may be rewritten; published history (tags and GitHub Release
 
 ## Release 1.3.2
 
-Rebased from upstream `1.1.6` onto upstream `1.3.1` and published as the BRAT-compatible GitHub Release `1.3.2`:
+Rebased from the fork's `1.1.6` release (itself upstream `1.1.3` plus fork patches) onto upstream `1.3.1`, and published as the BRAT-compatible GitHub Release `1.3.2`:
 
 - Release assets: `main.js`, `manifest.json`, and `styles.css` (built by CI)
 - BRAT: **Add Beta plugin** → `kalkin7/Obsidian-Seek-knotes`
@@ -104,7 +104,7 @@ Expected conflicts when rebasing onto `1.3.x`:
 Preserve both parser fixes when resolving chunker conflicts:
 
 - W1 keeps the list-item expression `^\s+-\s*(.+)\r?$` so CRLF YAML alias lists retain values such as `엘지유플러스`.
-- W3 keeps `yaml.split(/\r?\n/)` and the Unicode-key expression `^[\p{L}\p{N}_-]+:\s*(.*)\r?$` with the `u` flag, so Hangul property keys persist alongside ASCII keys.
+- W3 keeps `yaml.split(/\r?\n/)` and the Unicode-key expression `^([\p{L}\p{N}_-]+):\s*(.*)\r?$` with the `u` flag, so Hangul property keys persist alongside ASCII keys.
 
 After resolving a conflict, inspect the result and continue normally:
 
@@ -120,20 +120,37 @@ After rebasing, regenerate the exported patches from the upstream baseline. Remo
 ```powershell
 Remove-Item .\knotes-patches\*.patch -ErrorAction SilentlyContinue
 git format-patch <W1>^..<W3> --output-directory knotes-patches -- src
+if ($LASTEXITCODE) { throw "format-patch failed for W1..W3" }
 git format-patch -1 <sidecar-feat> --output-directory .\_tmp_patch -- src
+if ($LASTEXITCODE) { throw "format-patch failed for the sidecar feature" }
 git format-patch -1 <sidecar-case-fix> --output-directory .\_tmp_patch2 -- src
+if ($LASTEXITCODE) { throw "format-patch failed for the sidecar case fix" }
 # rename the two single-commit patches to 0003 and 0004, then delete the temp folders
+
+# a failed or partial export must not pass as a valid set
+$found = @(Get-ChildItem .\knotes-patches\*.patch | ForEach-Object { $_.Name.Substring(0, 4) })
+foreach ($n in @('0001','0002','0003','0004')) {
+    if ($found -notcontains $n) { throw "missing patch $n (found: $($found -join ','))" }
+}
+if ($found.Count -ne 4) { throw "unexpected patch count: $($found -join ',')" }
 ```
 
 The `-- src` path filter is required: without it the sidecar patch also carries the fork-only `KNOTES.md` edit, and the whole set then fails to apply to a clean upstream tree. Verify the set before committing it:
 
 ```powershell
-git worktree add --detach ..\..\_worktrees\obsidian-seek-knotes\patch-check upstream/main
-foreach ($p in Get-ChildItem .\knotes-patches\*.patch | Sort-Object Name) {
-    git -C ..\..\_worktrees\obsidian-seek-knotes\patch-check apply $p.FullName
-    if ($LASTEXITCODE) { throw "patch does not apply: $($p.Name)" }
+$check = "..\..\_worktrees\obsidian-seek-knotes\patch-check-$(Get-Date -Format 'yyyyMMddHHmmss')"
+if (Test-Path $check) { throw "refusing to reuse an existing path: $check" }
+git worktree add --detach $check upstream/main
+if ($LASTEXITCODE) { throw "cannot create the verification worktree" }
+try {
+    foreach ($p in Get-ChildItem .\knotes-patches\*.patch | Sort-Object Name) {
+        git -C $check apply $p.FullName
+        if ($LASTEXITCODE) { throw "patch does not apply: $($p.Name)" }
+    }
+} finally {
+    # only the worktree this run created is removed
+    git worktree remove --force $check | Out-Null
 }
-git worktree remove --force ..\..\_worktrees\obsidian-seek-knotes\patch-check
 ```
 
 The tracked `knotes-patches/` directory contains the W1/W3 parser patches and the custom sidecar-path patches (`0003`/`0004`). They are limited to `src/` so the four apply in order to a clean `upstream/main`, producing the fork's parser fixes and the custom sidecar folder; fork-only documents and CI/docs churn are intentionally not exported. Keep the set synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
@@ -170,6 +187,8 @@ This feature is intentionally isolated to `src/sidecar-path.ts` plus small hooks
 ## Verification notes
 
 - Run the suite on a checkout with `core.autocrlf=false`. This machine has a system-wide `core.autocrlf=true`, so a normal checkout gives the fixtures CRLF line endings and `src/atoms.test.ts` plus `src/token-budget.test.ts` fail (13 tests) on upstream `1.3.1` as well. With LF fixtures all 1400 tests pass.
+
+The worktree below is **detached and test-only**: the primary worktree already holds `knotes`, so git will not check `knotes` out a second time. Release from the primary checkout as usual and run `npm test` in an LF worktree at the same commit; the release checklist below now creates that worktree itself. The version bump touches `package.json`, `package-lock.json`, `manifest.json`, and `versions.json` only, so fixture content stays identical between the two checkouts.
 
 ```powershell
 # one-off LF verification worktree
@@ -319,14 +338,28 @@ git ls-remote --tags --refs upstream
 if ($LASTEXITCODE) { throw "cannot list upstream tags" }
 
 # 2. bump and verify
+# `npm test` is CRLF-sensitive on this machine, so run it in an LF worktree at this
+# commit, then do the bump and build in this checkout.
+$lf = "..\..\_worktrees\obsidian-seek-knotes\release-lf"
+if (Test-Path $lf) { throw "refusing to reuse an existing path: $lf" }
+git -c core.autocrlf=false worktree add --detach $lf HEAD
+if ($LASTEXITCODE) { throw "cannot create the LF test worktree" }
+try {
+    if ((git -C $lf rev-parse HEAD) -ne (git rev-parse HEAD)) { throw "LF worktree HEAD differs from this checkout" }
+    npm --prefix $lf ci
+    if ($LASTEXITCODE) { throw "npm ci failed in the LF worktree" }
+    npm --prefix $lf test
+    if ($LASTEXITCODE) { throw "tests failed in the LF worktree" }
+} finally {
+    git worktree remove --force $lf | Out-Null
+}
+
 npm ci
 if ($LASTEXITCODE) { throw "npm ci failed" }
 npm version <version> --no-git-tag-version
 if ($LASTEXITCODE) { throw "npm version failed" }
 npm run typecheck
 if ($LASTEXITCODE) { throw "typecheck failed" }
-npm test
-if ($LASTEXITCODE) { throw "tests failed" }
 npm run build
 if ($LASTEXITCODE) { throw "build failed" }
 

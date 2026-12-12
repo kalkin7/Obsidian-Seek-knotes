@@ -11,6 +11,15 @@ Remotes:
 
 Work on `knotes`. Do not open a PR to upstream unless that is an explicit later decision. Do not install this fork over production K_Notes Seek.
 
+## Release 1.3.2
+
+Rebased from upstream `1.1.6` onto upstream `1.3.1` and published as the BRAT-compatible GitHub Release `1.3.2`:
+
+- Release assets: `main.js`, `manifest.json`, and `styles.css` (built by CI)
+- BRAT: **Add Beta plugin** → `kalkin7/Obsidian-Seek-knotes`
+- Upstream `1.3.0` changed the index format, so the first run after upgrading needs **one-time reindex** (pausable from settings).
+- The tag push alone did not start the workflow. It was dispatched manually with `gh workflow run Release --ref 1.3.2`; expect the same and use that fallback.
+
 ## Release 1.1.4
 
 The W1/W3 changes are published as the BRAT-compatible GitHub Release `1.1.4`:

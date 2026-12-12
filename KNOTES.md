@@ -33,7 +33,7 @@ Rebased from upstream `1.1.6` onto upstream `1.3.1` and published as the BRAT-co
 - Release assets: `main.js`, `manifest.json`, and `styles.css` (built by CI)
 - BRAT: **Add Beta plugin** → `kalkin7/Obsidian-Seek-knotes`
 - Upstream `1.3.0` changed the index format, so the first run after upgrading needs **one-time reindex** (pausable from settings).
-- The `1.3.2` tag push did not start a workflow: Actions event delivery was broken at the time (see Verification notes). It was dispatched manually with `gh workflow run Release --ref 1.3.2 -R kalkin7/Obsidian-Seek-knotes`. Automatic tag delivery has not been re-verified since the repair, so keep the dispatch fallback.
+- The `1.3.2` tag push did not start a workflow: Actions event delivery was broken at the time (see Verification notes). It was dispatched manually with `gh workflow run Release --ref 1.3.2 -R kalkin7/Obsidian-Seek-knotes`. Tag delivery was verified after the repair with a throwaway tag, so a future release should start on its own; the dispatch step remains the fallback if no run appears.
 
 ## Release 1.1.4
 
@@ -165,7 +165,7 @@ This feature is intentionally isolated to `src/sidecar-path.ts` plus small hooks
 git -c core.autocrlf=false worktree add --detach ..\..\_worktrees\obsidian-seek-knotes\verify-lf-1.3.1 knotes
 ```
 
-- GitHub Actions push and tag triggers stopped firing on this repository: until 2026-12-12 all three runs in the repository history were manual `workflow_dispatch`, and `CI` had never run since it was added. Re-registering Actions restored **branch** event delivery: verification push produced successful CI run `48982559113`. Automatic **tag** delivery has not been re-tested and must not be tested by moving or recreating `1.3.2`.
+- GitHub Actions push and tag triggers stopped firing on this repository: until 2026-12-12 all three runs in the repository history were manual `workflow_dispatch`, and `CI` had never run since it was added. Re-registering Actions restored event delivery; verification push produced successful CI run `48982559113`, and a throwaway tag push started the Release workflow on its own (run `48984052081`).
 
 This is historical administrator remediation, not part of a normal release. It disables Actions repository-wide, so record the current policy first and restore it afterwards:
 
@@ -186,6 +186,99 @@ gh api "$repo/actions/workflows" --jq '.workflows[] | "\(.name): \(.state)"'
 ```
 
 - The same outage originally affected the `1.3.2` tag push. If a tag push produces no run after a future change, use the dispatch step in the release checklist below rather than re-tagging.
+
+### Verifying tag delivery without touching a published tag
+
+Never move, recreate, or delete a published tag to test event delivery. Instead, push a throwaway tag that no release can ever match, assert the exact outcome, then delete only the tag this run created:
+
+```powershell
+$repo = 'kalkin7/Obsidian-Seek-knotes'
+$sha = git rev-parse HEAD
+# matches the workflow's '*.*.*' filter; '_' keeps it out of any valid version, and a
+# GUID suffix keeps concurrent runs independent
+$probe = "0.0.0_probe_$([guid]::NewGuid().ToString('N').Substring(0,12))"
+
+# 0. the tag must not exist anywhere, must not equal the manifest version, and the
+#    tagged commit must carry the exact release.yml that was reviewed
+$localRef = git tag -l $probe
+if ($LASTEXITCODE) { throw "cannot query local tags" }
+if ($localRef) { throw "local probe tag already exists" }
+$remoteRef = git ls-remote --tags origin "refs/tags/$probe"
+if ($LASTEXITCODE) { throw "cannot query origin tags" }
+if ($remoteRef) { throw "remote probe tag already exists" }
+
+$manifestText = (git show "${sha}:manifest.json") -join "`n"
+if ($LASTEXITCODE) { throw "cannot read manifest at $sha" }
+$manifestVersion = ($manifestText | ConvertFrom-Json).version
+if ($manifestVersion -eq $probe) { throw "probe name equals the manifest version" }
+
+# Pin the reviewed workflow by blob id instead of grepping for keywords: a workflow
+# that kept the diagnostic string but dropped its `exit 1` would pass a string check
+# and could publish the probe. Set $reviewedWorkflowBlob from the reviewed commit
+# (`git rev-parse <reviewed-sha>:.github/workflows/release.yml`) and update it
+# whenever release.yml changes.
+$reviewedWorkflowBlob = '<reviewed-release-yml-blob>'
+$probeWorkflowBlob = git rev-parse "${sha}:.github/workflows/release.yml"
+if ($LASTEXITCODE) { throw "cannot read release workflow at $sha" }
+if ($probeWorkflowBlob -ne $reviewedWorkflowBlob) { throw "release.yml at $sha is not the reviewed workflow" }
+
+# 1. create and push only that tag
+git tag $probe $sha
+if ($LASTEXITCODE) { throw "cannot create probe tag" }
+git push origin "refs/tags/${probe}:refs/tags/${probe}"
+if ($LASTEXITCODE) { throw "probe tag push failed" }
+$pushed = git ls-remote --tags origin "refs/tags/$probe"
+if ($LASTEXITCODE) { throw "cannot confirm the probe tag on origin" }
+if (-not $pushed) { throw "probe tag did not reach origin" }
+
+# 2. the workflow must start on its own, from the push event, headed by the probe tag
+$runId = $null
+for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
+    Start-Sleep -Seconds 5
+    $runs = gh run list -R $repo --workflow release.yml --event push --commit $sha --json databaseId,headBranch
+    if ($LASTEXITCODE) { throw "gh run list failed" }
+    $runId = ($runs | ConvertFrom-Json | Where-Object { $_.headBranch -eq $probe } | Select-Object -First 1).databaseId
+}
+if (-not $runId) { throw "tag push did not start a release run" }
+
+# 3. expected shape: Test and Build succeed, the version guard fails because of the
+#    mismatch, and publishing is skipped
+gh run watch $runId -R $repo --exit-status
+if ($LASTEXITCODE -eq 0) { throw "probe run unexpectedly succeeded" }
+$steps = gh run view $runId -R $repo --json jobs --jq '.jobs[].steps[] | "\(.name)=\(.conclusion)"'
+if ($LASTEXITCODE) { throw "cannot read probe run steps" }
+foreach ($expected in @('Test=success','Build plugin=success','Verify tag and manifest version=failure','Publish GitHub Release=skipped')) {
+    if ($steps -notcontains $expected) { throw "unexpected probe outcome, missing: $expected" }
+}
+$failedLog = (gh run view $runId -R $repo --log-failed) -join "`n"
+if ($LASTEXITCODE) { throw "cannot read the failed step log" }
+# Match the expanded diagnostic, not the static phrase: the log also echoes the
+# script source, which contains that phrase before it ever runs.
+$expectedDiagnostic = "Tag $probe does not match manifest version $manifestVersion"
+if ($failedLog -notmatch [regex]::Escape($expectedDiagnostic)) { throw "the probe failed for a reason other than a version mismatch" }
+
+# 4. no release may exist for the probe
+$response = gh api "repos/$repo/releases/tags/$probe" --include 2>&1
+$statusLine = ($response | Select-String -Pattern '^HTTP/' | Select-Object -First 1).Line
+if ($statusLine -match ' 200') { throw "a release was created for the probe tag" }
+if ($statusLine -notmatch ' 404') { throw "unexpected release lookup status: $statusLine" }
+
+# 5. delete only the tag this run created, then confirm both sides are gone
+git push --force-with-lease="refs/tags/${probe}:$sha" origin ":refs/tags/$probe"
+if ($LASTEXITCODE) { throw "probe tag delete rejected; the remote ref moved" }
+git update-ref -d "refs/tags/$probe" $sha
+if ($LASTEXITCODE) { throw "local probe tag delete failed or the local tag moved" }
+$remoteLeft = git ls-remote --tags origin "refs/tags/$probe"
+if ($LASTEXITCODE) { throw "cannot confirm remote probe removal" }
+if ($remoteLeft) { throw "remote probe tag still exists" }
+$localLeft = git tag -l $probe
+if ($LASTEXITCODE) { throw "cannot confirm local probe removal" }
+if ($localLeft) { throw "local probe tag still exists" }
+```
+
+A failed probe run in the history is expected and is the evidence that the version guard works. Do not "fix" it by re-running.
+
+If any step throws after the tag was pushed, do not delete blindly: the probe may already own a release. Check `gh release list -R $repo` and `gh api repos/$repo/releases/tags/<probe>` first, then delete the tag with the same `--force-with-lease` command. Leaving an unreleased probe tag in place is recoverable; deleting a tag a release points at is not.
 
 ## BRAT release checklist
 
@@ -243,27 +336,31 @@ if ($LASTEXITCODE) { throw "branch push rejected; do not publish the tag" }
 git push origin "refs/tags/<version>:refs/tags/<version>"
 if ($LASTEXITCODE) { throw "tag push failed" }
 
-# 4. find the run for this commit. Registration can lag, so poll for a bounded
-# period before dispatching: a blind dispatch would start a second run that tries
-# to recreate the release. A failed lookup aborts instead of looking like "no run".
+# 4. find the run for THIS tag. Registration can lag, so poll for a bounded period
+# before dispatching: a blind dispatch would start a second run that tries to
+# recreate the release. Filter by the tag name as well as the commit, so a probe
+# or another tag's run on the same commit is never mistaken for this release.
+$tag = '<version>'
 $sha = git rev-parse HEAD
 $runId = $null
 for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
     Start-Sleep -Seconds 5
-    $runId = gh run list -R $repo --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
+    $runs = gh run list -R $repo --workflow release.yml --commit $sha --json databaseId,headBranch
     if ($LASTEXITCODE) { throw "gh run list failed" }
+    $runId = ($runs | ConvertFrom-Json | Where-Object { $_.headBranch -eq $tag } | Select-Object -First 1).databaseId
 }
 if (-not $runId) {
     # still no run after ~60s -> start it against the tag (a branch ref skips the job)
-    gh workflow run release.yml -R $repo --ref <version>
+    gh workflow run release.yml -R $repo --ref $tag
     if ($LASTEXITCODE) { throw "dispatch failed" }
     for ($i = 0; $i -lt 12 -and -not $runId; $i++) {
         Start-Sleep -Seconds 5
-        $runId = gh run list -R $repo --workflow release.yml --commit $sha --json databaseId --jq '.[0].databaseId // empty'
+        $runs = gh run list -R $repo --workflow release.yml --commit $sha --json databaseId,headBranch
         if ($LASTEXITCODE) { throw "gh run list failed" }
+        $runId = ($runs | ConvertFrom-Json | Where-Object { $_.headBranch -eq $tag } | Select-Object -First 1).databaseId
     }
 }
-if (-not $runId) { throw "no release run for $sha" }
+if (-not $runId) { throw "no release run for $tag on $sha" }
 
 # 5. wait for that run to finish, then verify all three assets are present
 gh run watch $runId -R $repo --exit-status
@@ -275,4 +372,4 @@ foreach ($a in @('main.js','manifest.json','styles.css')) {
 }
 ```
 
-Every step is checked because PowerShell does not stop on a failed native command by default; an unchecked rejected branch push would otherwise let the tag push and the release go ahead, and an unchecked `git add` could commit `npm version`'s partial staging without the package-version updates. Never use `git push --tags`: this fork must not create tags it did not release, and must never move or delete a published tag. If the branch push is rejected, stop and re-check `origin/knotes` instead of pushing the tag. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. Keep the plugin id `seek`, and never overwrite the production K_Notes installation.
+Every step is checked because PowerShell does not stop on a failed native command by default; an unchecked rejected branch push would otherwise let the tag push and the release go ahead, and an unchecked `git add` could commit `npm version`'s partial staging without the package-version updates. Never use `git push --tags`, and never create an unreleased tag that survives: this fork must not keep tags it did not release, and must never move or delete a published tag. The single exception is the throwaway probe in Verification notes, which is created, asserted, and deleted in one run. If the branch push is rejected, stop and re-check `origin/knotes` instead of pushing the tag. If upstream uses the same version after a rebase, bump the fork to the next patch version before releasing. Keep the plugin id `seek`, and never overwrite the production K_Notes installation.

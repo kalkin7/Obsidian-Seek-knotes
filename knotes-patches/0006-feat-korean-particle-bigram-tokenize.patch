@@ -1,0 +1,230 @@
+From 83ba9f602d4da0830eb70cfb732db6eb4cc3d545 Mon Sep 17 00:00:00 2001
+From: kalkin7 <kalkin7@gmail.com>
+Date: Fri, 25 Dec 2026 20:33:53 +0900
+Subject: [PATCH] feat(korean): add particle stripping and Hangul bigram
+ derived tokens
+
+---
+ src/korean-tokenize.test.ts | 98 +++++++++++++++++++++++++++++++++++++
+ src/korean-tokenize.ts      | 72 +++++++++++++++++++++++++++
+ src/tokenize.ts             | 13 ++++-
+ 3 files changed, 182 insertions(+), 1 deletion(-)
+ create mode 100644 src/korean-tokenize.test.ts
+ create mode 100644 src/korean-tokenize.ts
+
+diff --git a/src/korean-tokenize.test.ts b/src/korean-tokenize.test.ts
+new file mode 100644
+index 0000000..120c65b
+--- /dev/null
++++ b/src/korean-tokenize.test.ts
+@@ -0,0 +1,98 @@
++import { describe, expect, it } from 'vitest';
++import { MultiFieldBM25 } from './bm25';
++import type { ChunkMeta } from './chunker';
++import { koreanDerivedTokens, stripKoreanParticle } from './korean-tokenize';
++import { seekTokenize } from './tokenize';
++
++function makeChunk(id: string, title: string): ChunkMeta {
++    return {
++        chunk_id: id,
++        title,
++        note_path: `${id}.md`,
++        heading_path: [],
++        metadata: {
++            tags: [],
++            aliases: [],
++            created: null,
++            modified: null,
++            properties: {},
++        },
++        start_line: 1,
++        end_line: 2,
++    };
++}
++
++describe('Korean BM25 derived tokenizer (patch 0006)', () => {
++    it('strips common trailing Korean particles while keeping >= 2-syllable stems', () => {
++        expect(stripKoreanParticle('충전소에서')).toBe('충전소');
++        expect(stripKoreanParticle('주차관리를')).toBe('주차관리');
++        expect(stripKoreanParticle('배상책임의')).toBe('배상책임');
++        expect(stripKoreanParticle('규정으로는')).toBe('규정');
++        expect(stripKoreanParticle('수도')).toBeNull();
++        expect(stripKoreanParticle('검색')).toBeNull();
++        expect(stripKoreanParticle('GPU')).toBeNull();
++        expect(stripKoreanParticle('v2.0')).toBeNull();
++    });
++
++    it('emits stem and stem bigrams without polluting canonical derived:false or non-Korean text', () => {
++        const canonical = seekTokenize('충전소에서 불법주차관리를', { derived: false });
++        expect(canonical).toEqual(['충전소에서', '불법주차관리를']);
++        expect(canonical.some((t) => t.startsWith('bg:'))).toBe(false);
++
++        const derived = seekTokenize('충전소에서 불법주차관리를');
++        expect(derived).toContain('충전소에서');
++        expect(derived).toContain('충전소');
++        expect(derived).toContain('불법주차관리를');
++        expect(derived).toContain('불법주차관리');
++        expect(derived).toContain('bg:충전');
++        expect(derived).toContain('bg:전소');
++        expect(derived).toContain('bg:불법');
++        expect(derived).toContain('bg:주차');
++        expect(derived).toContain('bg:관리');
++        // Particles must never leak into bigrams.
++        expect(derived).not.toContain('bg:에서');
++        expect(derived).not.toContain('bg:소를');
++        expect(derived).not.toContain('bg:리를');
++
++        // 2-char Hangul query gets its own bigram for compound matching.
++        expect(koreanDerivedTokens('주차')).toEqual(['bg:주차']);
++
++        // Non-Korean scripts stay completely unchanged.
++        expect(seekTokenize('GPT-4')).toEqual(['GPT', '4', 'GPT4']);
++        expect(seekTokenize('theVerge')).toEqual(['theVerge', 'the', 'Verge']);
++        expect(seekTokenize('我喜欢').some((t) => t.startsWith('bg:'))).toBe(false);
++        expect(seekTokenize('東京のラーメン').some((t) => t.startsWith('bg:'))).toBe(false);
++    });
++
++    it('matches particle-inflected and compound Korean nouns in MultiFieldBM25', () => {
++        const metas = [
++            makeChunk('ev', '전기차 안내'),
++            makeChunk('spaced', '주차 안내'),
++            makeChunk('other', '승강기 점검'),
++        ];
++        const bodies = new Map<string, string>([
++            ['ev', '전기차 충전소에서 불법주차관리를 강화합니다'],
++            ['spaced', '전기차 주차 관리 규정 정리 문서입니다'],
++            ['other', '101동 승강기 정기점검 일정 안내입니다'],
++        ]);
++        const bm25 = new MultiFieldBM25().fit(metas, bodies);
++
++        const q1 = bm25.getScores('충전소');
++        expect(q1[0]).toBeGreaterThan(0);
++        expect(q1[0]).toBeGreaterThan(q1[2]);
++
++        const q2 = bm25.getScores('주차 관리');
++        expect(q2[0]).toBeGreaterThan(0);
++        expect(q2[1]).toBeGreaterThan(0);
++        expect(q2[2]).toBe(0);
++
++        const q3 = bm25.getScores('불법주차');
++        expect(q3[0]).toBeGreaterThan(0);
++        expect(q3[2]).toBe(0);
++
++        const q4 = bm25.getScores('주차관리');
++        expect(q4[0]).toBeGreaterThan(0);
++        expect(q4[1]).toBeGreaterThan(0);
++        expect(q4[2]).toBe(0);
++    });
++});
+diff --git a/src/korean-tokenize.ts b/src/korean-tokenize.ts
+new file mode 100644
+index 0000000..c147419
+--- /dev/null
++++ b/src/korean-tokenize.ts
+@@ -0,0 +1,72 @@
++// Pure Korean BM25 recall enhancer for Seek's additive derived-token stream.
++// Isolated from src/tokenize.ts so upstream rebases stay minimal.
++//
++// Operates ONLY on pure Hangul tokens (zero effect on English, Chinese Han,
++// Japanese Kana, numbers, or mixed identifiers) and ONLY when seekTokenize's
++// `derived` option is true (canonical `derived: false` callers are unchanged).
++
++export const KOREAN_TOKENIZER_REV = 1;
++
++const PURE_HANGUL_3_PLUS = /^[가-힣]{3,}$/;
++const PURE_HANGUL_2_PLUS = /^[가-힣]{2,}$/;
++
++// Longest-first Korean particles and common polite endings.
++const KOREAN_SUFFIXES: readonly string[] = [
++    // 3-char suffixes
++    '에서는', '에서도', '에서만',
++    '으로는', '으로도', '으로만',
++    '에게는', '에게도', '에게서',
++    '로부터', '까지는', '까지도',
++    '부터는', '부터도', '이라는',
++    '이라고', '하면서', '합니다',
++    '됩니다', '입니다',
++    // 2-char suffixes
++    '에서', '으로', '에게', '한테', '부터', '까지',
++    '보다', '처럼', '만큼', '마저', '조차', '밖에',
++    '이나', '이며', '이고', '이라',
++    '하고', '하는', '되는', '했다', '된다', '이다', '한다', '였다',
++    '들의', '들은', '들을', '들이', '들도', '들에',
++    // 1-char suffixes
++    '은', '는', '이', '가', '을', '를', '의', '에', '와', '과', '도', '만', '로', '들',
++];
++
++/**
++ * Strip one trailing Korean particle/ending when the remaining stem is at
++ * least 2 Hangul syllables. Returns null when no safe strip applies.
++ */
++export function stripKoreanParticle(token: string): string | null {
++    if (!PURE_HANGUL_3_PLUS.test(token)) return null;
++    for (const suffix of KOREAN_SUFFIXES) {
++        if (token.endsWith(suffix) && token.length - suffix.length >= 2) {
++            return token.slice(0, token.length - suffix.length);
++        }
++    }
++    return null;
++}
++
++/**
++ * Additive derived tokens for a single pure-Hangul segment:
++ * 1) particle-stripped stem (when different from the canonical piece)
++ * 2) Hangul 2-grams (`bg:..`) computed over the stem (or piece if unstripped)
++ *    so particles never pollute bigrams and 2-char nouns match compound words.
++ */
++export function koreanDerivedTokens(piece: string): string[] {
++    if (!PURE_HANGUL_2_PLUS.test(piece)) return [];
++    const out: string[] = [];
++    const seen = new Set<string>([piece]);
++    const push = (tok: string) => {
++        if (!seen.has(tok)) {
++            seen.add(tok);
++            out.push(tok);
++        }
++    };
++
++    const stem = stripKoreanParticle(piece);
++    if (stem) push(stem);
++
++    const base = stem ?? piece;
++    for (let i = 0; i <= base.length - 2; i++) {
++        push(`bg:${base.slice(i, i + 2)}`);
++    }
++    return out;
++}
+diff --git a/src/tokenize.ts b/src/tokenize.ts
+index 4ca503b..7046ab1 100644
+--- a/src/tokenize.ts
++++ b/src/tokenize.ts
+@@ -117,6 +117,12 @@ const CAMEL_ACRONYM_WORD = /(\p{Lu})(\p{Lu}\p{Ll})/gu;   // "XMLParser" → XML
+ // enumerate byte-identical tokens (the two char classes are exact complements).
+ const SCAN = new RegExp(`([^${DELIM_CLASS}]+)([${DELIM_CLASS}]*)`, 'gu');
+ 
++import { KOREAN_TOKENIZER_REV, koreanDerivedTokens } from './korean-tokenize';
++
++// Reference revision so esbuild's ANALYZER_VERSION hash of src/tokenize.ts
++// shifts whenever the Korean derived-token strategy changes.
++void KOREAN_TOKENIZER_REV;
++
+ // Scripts that need dictionary segmentation. Property escapes cover the full
+ // blocks (incl. CJK extensions beyond the BMP) without a range zoo.
+ const CJK_RE = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
+@@ -224,7 +230,12 @@ export function seekTokenize(text: string, opts?: { derived?: boolean }): string
+         const delim = m[2];
+         if (hasCjk(frag)) {
+             flushJoin();                          // CJK never joins a Latin run
+-            for (const piece of segmentCjkToken(frag)) out.push(piece);
++            for (const piece of segmentCjkToken(frag)) {
++                out.push(piece);
++                if (includeDerived) {
++                    for (const extra of koreanDerivedTokens(piece)) out.push(extra);
++                }
++            }
+         } else {
+             out.push(frag);                       // canonical token (unchanged)
+             if (includeDerived) {
+-- 
+2.55.0.windows.5
+

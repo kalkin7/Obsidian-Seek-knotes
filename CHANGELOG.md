@@ -2,10 +2,14 @@
 
 All notable changes to Seek are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased (K_Notes fork)
+## 1.3.3 (K_Notes fork)
+
+### Added
+- Exposed read-only `SeekPlugin.searchForApi(query, { topK })` public search API (`src/search-api.ts`, patch `0005`) so companion plugins such as `obsidian-vault-search` on mobile can reuse Seek's on-device hybrid index without Gemini API embeddings.
+- Added Korean BM25 derived tokenizer (`src/korean-tokenize.ts`, patch `0006`) emitting trailing-particle-stripped stems and stem-based Hangul 2-grams (`bg:`) only on pure-Hangul segments when `derived: true`. Persisted BM25 indexes refit automatically once via `ANALYZER_VERSION` (no vector re-embedding required).
 
 ### Changed
-- The release workflow now also verifies, immediately before publishing, that the tag still resolves to the commit that was built, and aborts when it no longer does. This applies to releases after `1.3.2`.
+- The release workflow now also verifies, immediately before publishing, that the tag still resolves to the commit that was built, and aborts when it no longer does.
 
 ## 1.3.2 (K_Notes fork)
 

@@ -17,6 +17,7 @@ import { Forensics } from './forensics';
 import { RecentSearches } from './recents';
 import { SearchOrchestrator, driftRecoveryDecision, type SearchOverride, type ExperimentOverride } from './search';
 import type { ReindexJob } from './reindex-job';
+import { formatSeekApiResponse, normalizeApiTopK, type SeekApiSearchOptions, type SeekApiSearchResponse } from './search-api';
 import type { Bm25fKnobs } from './bm25f';
 import { SeekNativeModal, useNativeSearch } from './native-modal';
 import { SeekSearchModal, isTitleNav, openSignalFields, resultOpenDecision, scrollLeafForOpen, type IndexBanner, type ResultOpenInfo } from './search-modal';
@@ -1887,6 +1888,27 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         };
         try { await walk(BUILD_MODEL_DIR.replace(/\/+$/, ''), 0); } catch { /* folder missing or mid-sync: report what was counted */ }
         return total;
+    }
+
+    /** Read-only search API for companion plugins (e.g. obsidian-vault-search). */
+    async searchForApi(
+        query: string,
+        options?: SeekApiSearchOptions,
+    ): Promise<SeekApiSearchResponse> {
+        const cleaned = typeof query === 'string' ? query.trim() : '';
+        if (!cleaned) {
+            return { version: 1, query: cleaned, results: [] };
+        }
+        const orchestrator = this.orchestrator;
+        if (!orchestrator) {
+            throw new Error('Seek is still initializing');
+        }
+        const topK = normalizeApiTopK(options?.topK, 10, 100);
+        const { results } = await this.withQueryInFlight(async () => {
+            await this.ensureModelLoaded();
+            return orchestrator.search(cleaned, topK);
+        });
+        return formatSeekApiResponse(cleaned, results);
     }
 
     // Download status for the settings Model section, not "loaded into memory". The parent may not

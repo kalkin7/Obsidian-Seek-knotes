@@ -3,7 +3,7 @@
 // in ranker.py. Coefficients match the live Python backend's defaults.
 
 import { depluralize, ENGLISH_STOPWORDS, foldDiacritics, prefixLastTokenFor } from './bm25';
-import { hasCjk, segmentCjkToken, seekTokenize } from './tokenize';
+import { hasCjk, normalizeKoreanParticle, segmentCjkToken, seekTokenize } from './tokenize';
 import type { RecencyKeyChoice } from './types';
 
 // (minmaxNormalize deleted 2026-06-11 with the RRF blend mode — its last
@@ -349,7 +349,7 @@ function tokenSet(s: string, dropStopwords = false, derived = false): Set<string
         // fires for the query "cafe"). foldDiacritics self-guards on hasCjk.
         for (const t of hasCjk(m) ? segmentCjkToken(m) : [foldDiacritics(m)]) {
             if (dropStopwords && ENGLISH_STOPWORDS.has(t)) continue;
-            out.add(depluralize(t));
+            out.add(normalizeKoreanParticle(depluralize(t)));
         }
     }
     return out;

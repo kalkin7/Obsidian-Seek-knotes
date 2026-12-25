@@ -117,11 +117,37 @@ const CAMEL_ACRONYM_WORD = /(\p{Lu})(\p{Lu}\p{Ll})/gu;   // "XMLParser" → XML�
 // enumerate byte-identical tokens (the two char classes are exact complements).
 const SCAN = new RegExp(`([^${DELIM_CLASS}]+)([${DELIM_CLASS}]*)`, 'gu');
 
-import { KOREAN_TOKENIZER_REV, koreanDerivedTokens } from './korean-tokenize';
+// Conservative 1-to-1 Korean trailing particle normalizer (lives directly
+// in src/tokenize.ts so esbuild's ANALYZER_VERSION hash covers it automatically).
+// Operates ONLY on pure Hangul tokens (>= 3 syllables, stem >= 2 syllables).
+// Excludes ambiguous 1-syllable endings (의/로/과/이/도/에/가/와/만/들) so real
+// nouns such as 입주자대표회의, 고속도로, 정형외과, 어린이, 경기도 stay intact.
+const PURE_HANGUL_3_PLUS = /^[가-힣]{3,}$/;
+const KOREAN_PARTICLES: readonly string[] = [
+    // 3-char unambiguous compound particles
+    '에서는', '에서도', '에서만',
+    '으로는', '으로도', '으로만',
+    '에게는', '에게도', '에게서',
+    '로부터', '까지는', '까지도',
+    '부터는', '부터도', '이라는',
+    '이라고',
+    // 2-char unambiguous particles
+    '에서', '으로', '에게', '한테', '부터', '까지',
+    '보다', '처럼', '만큼', '마저', '조차', '밖에',
+    '들의', '들은', '들을', '들이', '들도', '들에',
+    // 1-char unambiguous topic/object particles only
+    '은', '는', '을', '를',
+];
 
-// Reference revision so esbuild's ANALYZER_VERSION hash of src/tokenize.ts
-// shifts whenever the Korean derived-token strategy changes.
-void KOREAN_TOKENIZER_REV;
+export function normalizeKoreanParticle(token: string): string {
+    if (!PURE_HANGUL_3_PLUS.test(token)) return token;
+    for (const suffix of KOREAN_PARTICLES) {
+        if (token.endsWith(suffix) && token.length - suffix.length >= 2) {
+            return token.slice(0, token.length - suffix.length);
+        }
+    }
+    return token;
+}
 
 // Scripts that need dictionary segmentation. Property escapes cover the full
 // blocks (incl. CJK extensions beyond the BMP) without a range zoo.
@@ -230,12 +256,7 @@ export function seekTokenize(text: string, opts?: { derived?: boolean }): string
         const delim = m[2];
         if (hasCjk(frag)) {
             flushJoin();                          // CJK never joins a Latin run
-            for (const piece of segmentCjkToken(frag)) {
-                out.push(piece);
-                if (includeDerived) {
-                    for (const extra of koreanDerivedTokens(piece)) out.push(extra);
-                }
-            }
+            for (const piece of segmentCjkToken(frag)) out.push(piece);
         } else {
             out.push(frag);                       // canonical token (unchanged)
             if (includeDerived) {

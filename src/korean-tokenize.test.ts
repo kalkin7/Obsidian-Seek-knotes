@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { MultiFieldBM25 } from './bm25';
+import { MultiFieldBM25, PREFIX_LAST_TOKEN } from './bm25';
 import type { ChunkMeta } from './chunker';
-import { koreanDerivedTokens, stripKoreanParticle } from './korean-tokenize';
-import { seekTokenize } from './tokenize';
+import { titleMatchBoost } from './fusion';
+import { excludedNotePaths, parseQuery } from './query-parser';
+import { normalizeKoreanParticle, seekTokenize } from './tokenize';
 
 function makeChunk(id: string, title: string): ChunkMeta {
     return {
@@ -22,77 +23,110 @@ function makeChunk(id: string, title: string): ChunkMeta {
     };
 }
 
-describe('Korean BM25 derived tokenizer (patch 0006)', () => {
-    it('strips common trailing Korean particles while keeping >= 2-syllable stems', () => {
-        expect(stripKoreanParticle('충전소에서')).toBe('충전소');
-        expect(stripKoreanParticle('주차관리를')).toBe('주차관리');
-        expect(stripKoreanParticle('배상책임의')).toBe('배상책임');
-        expect(stripKoreanParticle('규정으로는')).toBe('규정');
-        expect(stripKoreanParticle('수도')).toBeNull();
-        expect(stripKoreanParticle('검색')).toBeNull();
-        expect(stripKoreanParticle('GPU')).toBeNull();
-        expect(stripKoreanParticle('v2.0')).toBeNull();
+describe('Korean 1-to-1 conservative particle normalization (patch 0007)', () => {
+    it('strips unambiguous Korean particles while preserving real nouns and non-Hangul tokens', () => {
+        expect(normalizeKoreanParticle('충전소에서')).toBe('충전소');
+        expect(normalizeKoreanParticle('주차관리를')).toBe('주차관리');
+        expect(normalizeKoreanParticle('입주민들은')).toBe('입주민');
+        expect(normalizeKoreanParticle('결과보고서를')).toBe('결과보고서');
+        expect(normalizeKoreanParticle('규정으로는')).toBe('규정');
+
+        // Ambiguous 1-syllable endings must NOT be stripped from real nouns.
+        expect(normalizeKoreanParticle('입주자대표회의')).toBe('입주자대표회의');
+        expect(normalizeKoreanParticle('고속도로')).toBe('고속도로');
+        expect(normalizeKoreanParticle('정형외과')).toBe('정형외과');
+        expect(normalizeKoreanParticle('어린이')).toBe('어린이');
+        expect(normalizeKoreanParticle('경기도')).toBe('경기도');
+
+        // 2-syllable Hangul and non-Hangul tokens stay untouched.
+        expect(normalizeKoreanParticle('수도')).toBe('수도');
+        expect(normalizeKoreanParticle('검색')).toBe('검색');
+        expect(normalizeKoreanParticle('GPU')).toBe('GPU');
+        expect(normalizeKoreanParticle('v2.0')).toBe('v2.0');
     });
 
-    it('emits stem and stem bigrams without polluting canonical derived:false or non-Korean text', () => {
-        const canonical = seekTokenize('충전소에서 불법주차관리를', { derived: false });
-        expect(canonical).toEqual(['충전소에서', '불법주차관리를']);
-        expect(canonical.some((t) => t.startsWith('bg:'))).toBe(false);
-
-        const derived = seekTokenize('충전소에서 불법주차관리를');
-        expect(derived).toContain('충전소에서');
-        expect(derived).toContain('충전소');
-        expect(derived).toContain('불법주차관리를');
-        expect(derived).toContain('불법주차관리');
-        expect(derived).toContain('bg:충전');
-        expect(derived).toContain('bg:전소');
-        expect(derived).toContain('bg:불법');
-        expect(derived).toContain('bg:주차');
-        expect(derived).toContain('bg:관리');
-        // Particles must never leak into bigrams.
-        expect(derived).not.toContain('bg:에서');
-        expect(derived).not.toContain('bg:소를');
-        expect(derived).not.toContain('bg:리를');
-
-        // 2-char Hangul query gets its own bigram for compound matching.
-        expect(koreanDerivedTokens('주차')).toEqual(['bg:주차']);
-
-        // Non-Korean scripts stay completely unchanged.
+    it('keeps seekTokenize strictly 1-to-1 with zero bg: tokens', () => {
+        expect(seekTokenize('충전소에서 불법주차관리를')).toEqual([
+            '충전소에서',
+            '불법주차관리를',
+        ]);
+        expect(seekTokenize('LG 불법주차관리를')).toEqual(['LG', '불법주차관리를']);
         expect(seekTokenize('GPT-4')).toEqual(['GPT', '4', 'GPT4']);
         expect(seekTokenize('theVerge')).toEqual(['theVerge', 'the', 'Verge']);
-        expect(seekTokenize('我喜欢').some((t) => t.startsWith('bg:'))).toBe(false);
-        expect(seekTokenize('東京のラーメン').some((t) => t.startsWith('bg:'))).toBe(false);
     });
 
-    it('matches particle-inflected and compound Korean nouns in MultiFieldBM25', () => {
+    it('matches particle-inflected Korean queries and preserves PREFIX_LAST_TOKEN', () => {
         const metas = [
             makeChunk('ev', '전기차 안내'),
-            makeChunk('spaced', '주차 안내'),
+            makeChunk('report', '보험 기록'),
+            makeChunk('lg', 'LG U+ 안내'),
             makeChunk('other', '승강기 점검'),
         ];
         const bodies = new Map<string, string>([
             ['ev', '전기차 충전소에서 불법주차관리를 강화합니다'],
-            ['spaced', '전기차 주차 관리 규정 정리 문서입니다'],
+            ['report', '배상책임 최종 결과보고서를 수령하였습니다'],
+            ['lg', 'LG 회선 유지보수 계약 문서입니다'],
             ['other', '101동 승강기 정기점검 일정 안내입니다'],
         ]);
         const bm25 = new MultiFieldBM25().fit(metas, bodies);
 
         const q1 = bm25.getScores('충전소');
         expect(q1[0]).toBeGreaterThan(0);
-        expect(q1[0]).toBeGreaterThan(q1[2]);
+        expect(q1[3]).toBe(0);
 
-        const q2 = bm25.getScores('주차 관리');
-        expect(q2[0]).toBeGreaterThan(0);
+        const q2 = bm25.getScores('결과보고서');
         expect(q2[1]).toBeGreaterThan(0);
-        expect(q2[2]).toBe(0);
+        expect(q2[3]).toBe(0);
 
-        const q3 = bm25.getScores('불법주차');
-        expect(q3[0]).toBeGreaterThan(0);
-        expect(q3[2]).toBe(0);
+        // Balanced coverage on multi-term query ("LG 불법주차관리").
+        const { scores: multiScores, coverage: multiCov } = bm25.getScoresWithCoverage(
+            'LG 불법주차관리',
+            { prefix: PREFIX_LAST_TOKEN },
+        );
+        expect(multiScores[0]).toBeGreaterThan(0);
+        expect(multiScores[2]).toBeGreaterThan(0);
+        // Neither partial doc claims > 0.5 coverage when only 1 of 2 terms matched.
+        expect(multiCov[0]).toBeCloseTo(0.5, 5);
+        expect(multiCov[2]).toBeCloseTo(0.5, 5);
 
-        const q4 = bm25.getScores('주차관리');
-        expect(q4[0]).toBeGreaterThan(0);
-        expect(q4[1]).toBeGreaterThan(0);
-        expect(q4[2]).toBe(0);
+        // PREFIX_LAST_TOKEN works on Korean queries again (no trailing bg: token).
+        const { scores: pxScores } = bm25.getScoresWithCoverage('불법주차', {
+            prefix: PREFIX_LAST_TOKEN,
+        });
+        expect(pxScores[0]).toBeGreaterThan(0);
+    });
+
+    it('does not falsely exclude sibling Korean notes in negation (-term)', () => {
+        const metas = [
+            makeChunk('ins', '일반 보험'),
+            makeChunk('auto', '자동차보험 안내'),
+        ];
+        const bodies = new Map<string, string>([
+            ['ins', '단지 배상책임 보험 증권입니다'],
+            ['auto', '임직원 자동차보험 갱신 내역입니다'],
+        ]);
+        const parsed = parseQuery('보험 -자동차보험');
+        expect(parsed.filters?.exclude).toEqual(['자동차보험']);
+        const excluded = excludedNotePaths(
+            metas,
+            parsed.filters!.exclude!,
+            (id) => bodies.get(id),
+        );
+        expect(excluded.has('auto.md')).toBe(true);
+        expect(excluded.has('ins.md')).toBe(false);
+    });
+
+    it('does not leak bg token into titleMatchBoost and matches particle-inflected title queries', () => {
+        const chunks = [
+            makeChunk('충전소', '충전소'),
+            makeChunk('불법주차관리', '불법주차관리'),
+        ];
+        const bgBoost = titleMatchBoost('bg', chunks, 0.5);
+        expect(bgBoost[0]).toBe(0);
+        expect(bgBoost[1]).toBe(0);
+
+        const particleBoost = titleMatchBoost('충전소에서', chunks, 0.5);
+        expect(particleBoost[0]).toBeGreaterThan(0);
+        expect(particleBoost[1]).toBe(0);
     });
 });

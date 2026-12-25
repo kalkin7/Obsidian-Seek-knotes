@@ -2,6 +2,11 @@
 
 All notable changes to Seek are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 1.3.4 (K_Notes fork)
+
+### Fixed
+- Replaced `1.3.3`'s additive Hangul bigram expansion (`src/korean-tokenize.ts`, patch `0006`) with a strict 1-to-1 conservative `normalizeKoreanParticle()` helper directly inside `src/tokenize.ts` (patch `0007`, automatically covered by `ANALYZER_VERSION`), wired symmetrically into `src/bm25.ts` and `src/fusion.ts`. This fixes multi-term `coverage` / `getQueryBound` inflation, restores `PREFIX_LAST_TOKEN` typeahead on Korean queries, prevents false exclusions in `-term` negation, stops `bg` leakage in `titleMatchBoost`, preserves ambiguous 1-syllable Hangul nouns (`입주자대표회의`, `고속도로`, `정형외과`, `어린이`, `경기도`), and eliminates mobile BM25 index bloat.
+
 ## 1.3.3 (K_Notes fork)
 
 ### Added

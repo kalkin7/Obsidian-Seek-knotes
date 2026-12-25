@@ -117,6 +117,12 @@ const CAMEL_ACRONYM_WORD = /(\p{Lu})(\p{Lu}\p{Ll})/gu;   // "XMLParser" â†’ XMLÂ
 // enumerate byte-identical tokens (the two char classes are exact complements).
 const SCAN = new RegExp(`([^${DELIM_CLASS}]+)([${DELIM_CLASS}]*)`, 'gu');
 
+import { KOREAN_TOKENIZER_REV, koreanDerivedTokens } from './korean-tokenize';
+
+// Reference revision so esbuild's ANALYZER_VERSION hash of src/tokenize.ts
+// shifts whenever the Korean derived-token strategy changes.
+void KOREAN_TOKENIZER_REV;
+
 // Scripts that need dictionary segmentation. Property escapes cover the full
 // blocks (incl. CJK extensions beyond the BMP) without a range zoo.
 const CJK_RE = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
@@ -224,7 +230,12 @@ export function seekTokenize(text: string, opts?: { derived?: boolean }): string
         const delim = m[2];
         if (hasCjk(frag)) {
             flushJoin();                          // CJK never joins a Latin run
-            for (const piece of segmentCjkToken(frag)) out.push(piece);
+            for (const piece of segmentCjkToken(frag)) {
+                out.push(piece);
+                if (includeDerived) {
+                    for (const extra of koreanDerivedTokens(piece)) out.push(extra);
+                }
+            }
         } else {
             out.push(frag);                       // canonical token (unchanged)
             if (includeDerived) {

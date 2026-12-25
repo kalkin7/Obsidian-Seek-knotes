@@ -1,0 +1,233 @@
+From b5cf985572a3a023a48ac27f9c8dbe1e5af3b370 Mon Sep 17 00:00:00 2001
+From: kalkin7 <kalkin7@gmail.com>
+Date: Fri, 25 Dec 2026 20:07:51 +0900
+Subject: [PATCH] feat(api): expose read-only searchForApi for companion
+ plugins
+
+---
+ src/main.ts            | 22 ++++++++++
+ src/search-api.test.ts | 94 ++++++++++++++++++++++++++++++++++++++++++
+ src/search-api.ts      | 70 +++++++++++++++++++++++++++++++
+ 3 files changed, 186 insertions(+)
+ create mode 100644 src/search-api.test.ts
+ create mode 100644 src/search-api.ts
+
+diff --git a/src/main.ts b/src/main.ts
+index d77ac2b..85f00cd 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -30,6 +30,7 @@ import { SeekLogger } from './logger';
+ import { Forensics } from './forensics';
+ import { RecentSearches } from './recents';
+ import { SearchOrchestrator, driftRecoveryDecision, shouldIndexPath, type SearchOverride, type ExperimentOverride } from './search';
++import { formatSeekApiResponse, normalizeApiTopK, type SeekApiSearchOptions, type SeekApiSearchResponse } from './search-api';
+ import type { Bm25fKnobs } from './bm25f';
+ import { SeekSearchModal, TITLE_NAV_COVERAGE_MIN, titleNavCoverage, type IndexBanner, type ResultOpenInfo } from './search-modal';
+ import {
+@@ -2616,6 +2617,27 @@ export default class SeekPlugin extends Plugin {
+         return { files, chunks, storageMB, indexMB, modelMB, lastFullAt, lastFullDurationMs, lastUpdatedAt, calibrated };
+     }
+ 
++    /** Read-only search API for companion plugins (e.g. obsidian-vault-search). */
++    async searchForApi(
++        query: string,
++        options?: SeekApiSearchOptions,
++    ): Promise<SeekApiSearchResponse> {
++        const cleaned = typeof query === 'string' ? query.trim() : '';
++        if (!cleaned) {
++            return { version: 1, query: cleaned, results: [] };
++        }
++        const orchestrator = this.orchestrator;
++        if (!orchestrator) {
++            throw new Error('Seek is still initializing');
++        }
++        const topK = normalizeApiTopK(options?.topK, 10, 100);
++        const { results } = await this.withQueryInFlight(async () => {
++            await this.ensureModelLoaded();
++            return orchestrator.search(cleaned, topK);
++        });
++        return formatSeekApiResponse(cleaned, results);
++    }
++
+     // Embedding-model DOWNLOAD status for the settings Model section — distinct from
+     // "loaded into memory" (which the search modal signals ambiently, so settings does
+     // not repeat it). Tries the parent-side Cache-API probe first; because parent
+diff --git a/src/search-api.test.ts b/src/search-api.test.ts
+new file mode 100644
+index 0000000..610c94f
+--- /dev/null
++++ b/src/search-api.test.ts
+@@ -0,0 +1,94 @@
++import { describe, expect, it } from 'vitest';
++import { formatSeekApiResponse, normalizeApiTopK } from './search-api';
++import type { ScoredChunk } from './types';
++
++function makeScoredChunk(overrides: Partial<ScoredChunk> = {}): ScoredChunk {
++    return {
++        chunk_id: 'c1',
++        title: 'Clean Title',
++        content: 'Full chunk content',
++        note_path: 'notes/example.md',
++        heading_path: ['H1', 'H2'],
++        metadata: {
++            tags: [],
++            aliases: [],
++            created: null,
++            modified: null,
++            properties: {},
++        },
++        start_line: 12,
++        end_line: 24,
++        score: 0.87,
++        ranking_signals: {
++            dense: 0.9,
++            bm25: 0.4,
++            hybrid: 0.87,
++            recency: 0,
++            title_boost: 0.1,
++            denseRaw: 0.72,
++        },
++        snippet: 'Short snippet',
++        ...overrides,
++    };
++}
++
++describe('search-api helpers', () => {
++    it('normalizes topK with sensible defaults and clamping', () => {
++        expect(normalizeApiTopK(undefined)).toBe(10);
++        expect(normalizeApiTopK(NaN)).toBe(10);
++        expect(normalizeApiTopK(0)).toBe(10);
++        expect(normalizeApiTopK(-5)).toBe(10);
++        expect(normalizeApiTopK(3.9)).toBe(3);
++        expect(normalizeApiTopK(250)).toBe(100);
++        expect(normalizeApiTopK(12)).toBe(12);
++    });
++
++    it('formats ScoredChunk array into versioned SeekApiSearchResponse', () => {
++        const heading = ['Section', 'Sub'];
++        const response = formatSeekApiResponse('테스트 질의', [
++            makeScoredChunk({
++                displayTitle: 'Clean Title (part 2)',
++                heading_path: heading,
++            }),
++            makeScoredChunk({
++                chunk_id: 'c2',
++                note_path: 'notes/snippet-only.md',
++                content: '',
++                snippet: 'Fallback snippet text',
++                start_line: 0,
++                end_line: -3,
++                ranking_signals: {
++                    dense: 0,
++                    bm25: 0.5,
++                    hybrid: 0.5,
++                    recency: 0,
++                    title_boost: 0,
++                    denseRaw: 0.1,
++                },
++            }),
++        ]);
++
++        expect(response.version).toBe(1);
++        expect(response.query).toBe('테스트 질의');
++        expect(response.results).toHaveLength(2);
++
++        const first = response.results[0];
++        expect(first.file_path).toBe('notes/example.md');
++        expect(first.title).toBe('Clean Title (part 2)');
++        expect(first.content).toBe('Full chunk content');
++        expect(first.snippet).toBe('Short snippet');
++        expect(first.start_line).toBe(12);
++        expect(first.end_line).toBe(24);
++        expect(first.channels).toEqual(['seek', 'vector', 'body', 'title']);
++        expect(first.heading_path).toEqual(['Section', 'Sub']);
++        heading.push('Mutated');
++        expect(first.heading_path).toEqual(['Section', 'Sub']);
++
++        const second = response.results[1];
++        expect(second.file_path).toBe('notes/snippet-only.md');
++        expect(second.content).toBe('Fallback snippet text');
++        expect(second.start_line).toBe(1);
++        expect(second.end_line).toBe(1);
++        expect(second.channels).toEqual(['seek', 'body']);
++    });
++});
+diff --git a/src/search-api.ts b/src/search-api.ts
+new file mode 100644
+index 0000000..8e050e4
+--- /dev/null
++++ b/src/search-api.ts
+@@ -0,0 +1,70 @@
++// Pure, read-only public search API helpers for companion plugins
++// (e.g. obsidian-vault-search mobile bridge). Isolated here to keep
++// src/main.ts minimal for upstream rebases.
++
++import type { ScoredChunk } from './types';
++
++export interface SeekApiSearchOptions {
++    topK?: number;
++}
++
++export interface SeekApiSearchHit {
++    file_path: string;
++    score: number;
++    content: string;
++    snippet: string;
++    title: string;
++    heading_path: string[];
++    start_line: number;
++    end_line: number;
++    channels: string[];
++}
++
++export interface SeekApiSearchResponse {
++    version: 1;
++    query: string;
++    results: SeekApiSearchHit[];
++}
++
++export function normalizeApiTopK(
++    raw?: number,
++    defaultTopK = 10,
++    maxTopK = 100,
++): number {
++    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
++        return defaultTopK;
++    }
++    return Math.max(1, Math.min(maxTopK, Math.floor(raw)));
++}
++
++export function formatSeekApiResponse(
++    query: string,
++    results: ScoredChunk[],
++): SeekApiSearchResponse {
++    const mapped: SeekApiSearchHit[] = results.map((r) => {
++        const startLine =
++            Number.isFinite(r.start_line) && r.start_line > 0
++                ? Math.floor(r.start_line)
++                : 1;
++        const endLine =
++            Number.isFinite(r.end_line) && r.end_line >= startLine
++                ? Math.floor(r.end_line)
++                : startLine;
++        const channels: string[] = ['seek'];
++        if ((r.ranking_signals?.dense ?? 0) > 0) channels.push('vector');
++        if ((r.ranking_signals?.bm25 ?? 0) > 0) channels.push('body');
++        if ((r.ranking_signals?.title_boost ?? 0) > 0) channels.push('title');
++        return {
++            file_path: r.note_path,
++            score: Number.isFinite(r.score) ? r.score : 0,
++            content: r.content || r.snippet || '',
++            snippet: r.snippet ?? '',
++            title: r.displayTitle ?? r.title,
++            heading_path: Array.isArray(r.heading_path) ? [...r.heading_path] : [],
++            start_line: startLine,
++            end_line: endLine,
++            channels,
++        };
++    });
++    return { version: 1, query, results: mapped };
++}
+-- 
+2.55.0.windows.5
+

@@ -153,12 +153,13 @@ try {
 }
 ```
 
-The tracked `knotes-patches/` directory contains the W1/W3 parser patches and the custom sidecar-path patches (`0003`/`0004`). They are limited to `src/` so the four apply in order to a clean `upstream/main`, producing the fork's parser fixes and the custom sidecar folder; fork-only documents and CI/docs churn are intentionally not exported. Keep the set synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
+The tracked `knotes-patches/` directory contains the W1/W3 parser patches, the custom sidecar-path patches (`0003`/`0004`), and the read-only companion search API patch (`0005`). They are limited to `src/` so the five apply in order to a clean `upstream/main`, producing the fork's parser fixes, custom sidecar folder, and `searchForApi` bridge; fork-only documents and CI/docs churn are intentionally not exported. Keep the set synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
 
 ## What the patches fix
 
 - `0001-fix-chunker-parse-CRLF-YAML-alias-lists-W1.patch` fixes CRLF block-list parsing in `parseFrontmatter`. It closes the alias-indexing hole where a note such as `8_Wiki/entities/업체_LG_U+.md` lost `엘지유플러스` from `chunk.metadata.aliases`.
 - `0002-fix-chunker-accept-Unicode-frontmatter-property-keys.patch` fixes CRLF normalization and Unicode frontmatter property keys. It keeps keys such as `상태` and `보험접수번호` in persisted `chunk.metadata.properties`, while retaining ASCII keys such as `document_type`.
+- `0005-feat-expose-readonly-search-api.patch` adds `src/search-api.ts` (plus its test) and a thin `SeekPlugin.searchForApi(query, { topK })` hook in `src/main.ts` so companion plugins such as `obsidian-vault-search` on mobile can reuse Seek's on-device hybrid index without Gemini API embeddings.
 
 ## Installation boundary and later live checks
 

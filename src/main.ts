@@ -18,6 +18,7 @@ import { RecentSearches } from './recents';
 import { SearchOrchestrator, driftRecoveryDecision, type SearchOverride, type ExperimentOverride } from './search';
 import type { ReindexJob } from './reindex-job';
 import { formatSeekApiResponse, normalizeApiTopK, type SeekApiSearchOptions, type SeekApiSearchResponse } from './search-api';
+import { buildCompanionExportSnapshot, type SeekCompanionExportOptions, type SeekCompanionExportSnapshot } from './export-api';
 import type { Bm25fKnobs } from './bm25f';
 import { SeekNativeModal, useNativeSearch } from './native-modal';
 import { SeekSearchModal, isTitleNav, openSignalFields, resultOpenDecision, scrollLeafForOpen, type IndexBanner, type ResultOpenInfo } from './search-modal';
@@ -1909,6 +1910,24 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             return orchestrator.search(cleaned, topK);
         });
         return formatSeekApiResponse(cleaned, results);
+    }
+
+    /** Read-only companion index export API (e.g. obsidian-vault-search K_Notes publisher). */
+    async exportIndexForCompanion(
+        options?: SeekCompanionExportOptions,
+    ): Promise<SeekCompanionExportSnapshot> {
+        const id = pluginIdentity();
+        return buildCompanionExportSnapshot(
+            this.store,
+            {
+                pluginVersion: this.manifest.version,
+                modelId: id.modelId,
+                revision: id.revision,
+                dim: id.dim,
+                chunkerVersion: id.chunkerVersion,
+            },
+            options,
+        );
     }
 
     // Download status for the settings Model section, not "loaded into memory". The parent may not

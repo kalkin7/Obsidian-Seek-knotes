@@ -31,6 +31,7 @@ import { Forensics } from './forensics';
 import { RecentSearches } from './recents';
 import { SearchOrchestrator, driftRecoveryDecision, shouldIndexPath, type SearchOverride, type ExperimentOverride } from './search';
 import { formatSeekApiResponse, normalizeApiTopK, type SeekApiSearchOptions, type SeekApiSearchResponse } from './search-api';
+import { buildCompanionExportSnapshot, type SeekCompanionExportOptions, type SeekCompanionExportSnapshot } from './export-api';
 import type { Bm25fKnobs } from './bm25f';
 import { SeekSearchModal, TITLE_NAV_COVERAGE_MIN, titleNavCoverage, type IndexBanner, type ResultOpenInfo } from './search-modal';
 import {
@@ -2636,6 +2637,24 @@ export default class SeekPlugin extends Plugin {
             return orchestrator.search(cleaned, topK);
         });
         return formatSeekApiResponse(cleaned, results);
+    }
+
+    /** Read-only companion index export API (e.g. obsidian-vault-search K_Notes publisher). */
+    async exportIndexForCompanion(
+        options?: SeekCompanionExportOptions,
+    ): Promise<SeekCompanionExportSnapshot> {
+        const id = pluginIdentity();
+        return buildCompanionExportSnapshot(
+            this.store,
+            {
+                pluginVersion: this.manifest.version,
+                modelId: id.modelId,
+                revision: id.revision,
+                dim: id.dim,
+                chunkerVersion: id.chunkerVersion,
+            },
+            options,
+        );
     }
 
     // Embedding-model DOWNLOAD status for the settings Model section — distinct from

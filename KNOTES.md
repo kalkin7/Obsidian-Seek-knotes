@@ -153,7 +153,7 @@ try {
 }
 ```
 
-The tracked `knotes-patches/` directory contains the W1/W3 parser patches, the custom sidecar-path patches (`0003`/`0004`), the read-only companion search API patch (`0005`), and the Korean particle normalization patches (`0006` superseded by `0007`). They are limited to `src/` so all seven apply in order to a clean `upstream/main` (with LF checkout / `--ignore-whitespace` on Windows CRLF checkouts); fork-only documents and CI/docs churn are intentionally not exported. Keep the set synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
+The tracked `knotes-patches/` directory contains the W1/W3 parser patches, the custom sidecar-path patches (`0003`/`0004`), the read-only companion search API patch (`0005`), the Korean particle normalization patches (`0006` superseded by `0007`), and the read-only companion export API patch (`0008`). They are limited to `src/` so all eight apply in order to a clean `upstream/main` (with LF checkout / `--ignore-whitespace` on Windows CRLF checkouts); fork-only documents and CI/docs churn are intentionally not exported. Keep the set synchronized with the commits on `knotes`; the patch files are review/export artifacts, not a second source of truth.
 
 ## What the patches fix
 
@@ -162,6 +162,7 @@ The tracked `knotes-patches/` directory contains the W1/W3 parser patches, the c
 - `0005-feat-expose-readonly-search-api.patch` adds `src/search-api.ts` (plus its test) and a thin `SeekPlugin.searchForApi(query, { topK })` hook in `src/main.ts` so companion plugins such as `obsidian-vault-search` on mobile can reuse Seek's on-device hybrid index without Gemini API embeddings.
 - `0006-feat-korean-particle-bigram-tokenize.patch` (superseded by `0007`) originally introduced additive Hangul bigrams and particle stripping in `src/korean-tokenize.ts`.
 - `0007-fix-korean-particle-normalize.patch` replaces `0006`'s additive bigram expansion with a strict 1-to-1 conservative `normalizeKoreanParticle()` helper directly inside `src/tokenize.ts` (automatically hashed by `ANALYZER_VERSION`), wired symmetrically into `src/bm25.ts` (`processTerm`, `keepStopwordsProcessTerm`) and `src/fusion.ts` (`tokenSet`). It preserves `coverage`, `getQueryBound`, `PREFIX_LAST_TOKEN`, `-term` negation, `titleMatchBoost`, ambiguous 1-syllable Hangul nouns (`입주자대표회의`, `고속도로`, `정형외과`, `어린이`, `경기도`), non-Korean scripts, and mobile index size.
+- `0008-feat-expose-readonly-export-api.patch` adds `src/export-api.ts` (plus `src/export-api.test.ts`) and a thin `SeekPlugin.exportIndexForCompanion(options?)` (`version: 1`) hook in `src/main.ts` so companion plugins such as `obsidian-vault-search` can export verified read-only 384-dim vectors and chunk metadata (`normalizeExportBatchSize`, `lexicalOnly` body hydration, `{ ids, vecs }` fallback, and snapshot consistency check) without relying on private `plugin.store` internals.
 
 ## Installation boundary and later live checks
 

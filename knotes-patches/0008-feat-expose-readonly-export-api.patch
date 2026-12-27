@@ -1,0 +1,458 @@
+From a3050ae4e2e41e87ac53521186d4a8550ee71274 Mon Sep 17 00:00:00 2001
+From: kalkin7 <kalkin7@gmail.com>
+Date: Sun, 27 Dec 2026 09:59:13 +0900
+Subject: [PATCH] feat(export-api): add read-only companion
+ exportIndexForCompanion v1 API
+
+---
+ src/export-api.test.ts | 143 +++++++++++++++++++++++
+ src/export-api.ts      | 249 +++++++++++++++++++++++++++++++++++++++++
+ src/main.ts            |  19 ++++
+ 3 files changed, 411 insertions(+)
+ create mode 100644 src/export-api.test.ts
+ create mode 100644 src/export-api.ts
+
+diff --git a/src/export-api.test.ts b/src/export-api.test.ts
+new file mode 100644
+index 0000000..f9886a2
+--- /dev/null
++++ b/src/export-api.test.ts
+@@ -0,0 +1,143 @@
++import { describe, expect, it } from 'vitest';
++import {
++    SEEK_COMPANION_EXPORT_VERSION,
++    buildCompanionExportSnapshot,
++    normalizeExportBatchSize,
++    type SeekExportStoreReader,
++} from './export-api';
++import type { Chunk, ChunkMeta } from './types';
++
++function makeVec(seed: number, dim = 384): Int8Array {
++    const arr = new Int8Array(dim);
++    for (let i = 0; i < dim; i++) arr[i] = ((i * 3 + seed) % 100) - 50;
++    return arr;
++}
++
++function makeChunkMeta(id: string, notePath: string, lexicalOnly = false): ChunkMeta {
++    return {
++        chunk_id: id,
++        title: notePath,
++        note_path: notePath,
++        heading_path: ['H1'],
++        metadata: { tags: [], aliases: [], created: null, modified: null, properties: {} },
++        start_line: 1,
++        end_line: 5,
++        ...(lexicalOnly ? { lexicalOnly: true } : {}),
++    };
++}
++
++function makeFakeStore(opts: {
++    metas: ChunkMeta[];
++    tiers: Record<string, { chunk: Chunk; q: { q: Int8Array; s: number }; sign: Uint8Array } | null>;
++    bodies?: Record<string, string>;
++    allEmbeddings?: { ids: string[]; vecs: Array<{ q: Int8Array; s: number }> };
++    mutateAfter?: boolean;
++}): SeekExportStoreReader {
++    let fileReads = 0;
++    const baseFiles = [...new Set(opts.metas.map((m) => m.note_path))].map((p) => ({
++        note_path: p,
++        mtimeMs: 1000,
++        chunk_ids: opts.metas.filter((m) => m.note_path === p).map((m) => m.chunk_id),
++    }));
++
++    return {
++        getMeta: async () => ({
++            embeddingDim: 384,
++            lastIndexedAt: '2026-12-27T00:00:00Z',
++            schemaVersion: 2,
++            modelId: 'test-model',
++            revision: 'rev-1',
++            chunkerVersion: 12,
++        }),
++        listFileRecords: async () => {
++            fileReads++;
++            if (opts.mutateAfter && fileReads > 1) {
++                return [
++                    ...baseFiles,
++                    { note_path: 'new-file.md', mtimeMs: 2000, chunk_ids: [] },
++                ];
++            }
++            return baseFiles;
++        },
++        listAllMeta: async () => opts.metas,
++        getTiersByIds: async (ids) => ids.map((id) => opts.tiers[id] ?? null),
++        getBodiesMap: async (ids) => {
++            const out = new Map<string, string>();
++            for (const id of ids) {
++                if (opts.bodies && id in opts.bodies) out.set(id, opts.bodies[id]);
++            }
++            return out;
++        },
++        listAllEmbeddings: async () => opts.allEmbeddings ?? { ids: [], vecs: [] },
++    };
++}
++
++const IDENTITY = {
++    pluginVersion: '1.3.4',
++    modelId: 'test-model',
++    revision: 'rev-1',
++    dim: 384,
++    chunkerVersion: 12,
++};
++
++describe('export-api helpers', () => {
++    it('clamps batchSize between 128 and 256', () => {
++        expect(normalizeExportBatchSize(undefined)).toBe(192);
++        expect(normalizeExportBatchSize(10)).toBe(128);
++        expect(normalizeExportBatchSize(500)).toBe(256);
++        expect(normalizeExportBatchSize(150)).toBe(150);
++    });
++
++    it('supports limit sampling, lexicalOnly body hydration, and { ids, vecs } fallback', async () => {
++        const v1 = makeVec(1);
++        const v3 = makeVec(3);
++        const metas = [
++            makeChunkMeta('c1', '8_Wiki/a.md'),
++            makeChunkMeta('c2', '2_Notes/lex.md', true),
++            makeChunkMeta('c3', '1_Journal/daily/2026-12-16.md'),
++        ];
++        const store = makeFakeStore({
++            metas,
++            tiers: {
++                c1: { chunk: { ...metas[0], content: '본문1' }, q: { q: v1, s: 0.01 }, sign: new Uint8Array(48) },
++                c2: null,
++                c3: null,
++            },
++            bodies: { c2: '키워드 전용 본문' },
++            allEmbeddings: {
++                ids: ['c3'],
++                vecs: [{ q: v3, s: 0.02 }],
++            },
++        });
++
++        const limited = await buildCompanionExportSnapshot(store, IDENTITY, { limit: 2 });
++        expect(limited.version).toBe(SEEK_COMPANION_EXPORT_VERSION);
++        expect(limited.consistent).toBe(true);
++        expect(limited.chunks).toHaveLength(2);
++        expect(limited.chunks[0].content).toBe('본문1');
++        expect(limited.chunks[0].vector).toBe(v1);
++        expect(limited.chunks[1].lexicalOnly).toBe(true);
++        expect(limited.chunks[1].content).toBe('키워드 전용 본문');
++        expect(limited.chunks[1].vector).toBeNull();
++
++        const full = await buildCompanionExportSnapshot(store, IDENTITY);
++        expect(full.chunks).toHaveLength(3);
++        expect(full.chunks[2].vector).toBe(v3);
++        expect(full.chunks[2].scale).toBe(0.02);
++    });
++
++    it('flags consistent=false when file records change mid-export', async () => {
++        const v1 = makeVec(1);
++        const metas = [makeChunkMeta('c1', '8_Wiki/a.md')];
++        const store = makeFakeStore({
++            metas,
++            tiers: {
++                c1: { chunk: { ...metas[0], content: '본문' }, q: { q: v1, s: 0.01 }, sign: new Uint8Array(48) },
++            },
++            mutateAfter: true,
++        });
++
++        const snapshot = await buildCompanionExportSnapshot(store, IDENTITY);
++        expect(snapshot.consistent).toBe(false);
++    });
++});
+diff --git a/src/export-api.ts b/src/export-api.ts
+new file mode 100644
+index 0000000..2fec830
+--- /dev/null
++++ b/src/export-api.ts
+@@ -0,0 +1,249 @@
++// Pure, read-only companion index export API helpers for companion plugins
++// (e.g. obsidian-vault-search K_Notes Mobile publisher). Isolated here to keep
++// src/main.ts minimal for upstream rebases.
++
++import type { FileRecord, MetaConfig } from './index-store';
++import type { QuantVec } from './quant';
++import type { Chunk, ChunkMeta } from './types';
++
++export const SEEK_COMPANION_EXPORT_VERSION = 1;
++
++const MIN_BATCH_SIZE = 128;
++const MAX_BATCH_SIZE = 256;
++const DEFAULT_BATCH_SIZE = 192;
++
++export interface SeekCompanionExportMeta {
++    version: 1;
++    pluginVersion: string;
++    embeddingDim: number;
++    modelId: string;
++    revision: string | null;
++    chunkerVersion: number;
++    lastIndexedAt: string | null;
++    files: number;
++    chunks: number;
++}
++
++export interface SeekCompanionExportChunk {
++    chunk_id: string;
++    note_path: string;
++    title: string;
++    heading_path: string[];
++    start_line: number;
++    end_line: number;
++    lexicalOnly: boolean;
++    content: string | null;
++    vector: Int8Array | null;
++    scale: number | null;
++}
++
++export interface SeekCompanionExportSnapshot {
++    version: 1;
++    consistent: boolean;
++    meta: SeekCompanionExportMeta;
++    filePaths: string[];
++    chunks: SeekCompanionExportChunk[];
++}
++
++export interface SeekCompanionExportOptions {
++    limit?: number;
++    batchSize?: number;
++    includeBodies?: boolean;
++}
++
++export interface SeekExportStoreReader {
++    getMeta(): Promise<MetaConfig>;
++    listFileRecords(): Promise<FileRecord[]>;
++    listAllMeta(): Promise<ChunkMeta[]>;
++    getTiersByIds(
++        ids: string[],
++    ): Promise<Array<{ chunk: Chunk; q: QuantVec; sign: Uint8Array } | null>>;
++    getBodiesMap(ids: string[]): Promise<Map<string, string>>;
++    listAllEmbeddings(): Promise<{ ids: string[]; vecs: QuantVec[] }>;
++}
++
++export interface SeekExportIdentityInput {
++    pluginVersion: string;
++    modelId: string;
++    revision: string | null;
++    dim: number;
++    chunkerVersion: number;
++}
++
++export function normalizeExportBatchSize(raw?: number): number {
++    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
++        return DEFAULT_BATCH_SIZE;
++    }
++    return Math.max(MIN_BATCH_SIZE, Math.min(MAX_BATCH_SIZE, Math.round(raw)));
++}
++
++export function digestFilePaths(paths: string[]): string {
++    const sorted = [...paths].sort();
++    let hash = 2166136261;
++    for (const p of sorted) {
++        for (let i = 0; i < p.length; i++) {
++            hash ^= p.charCodeAt(i);
++            hash = Math.imul(hash, 16777619) >>> 0;
++        }
++        hash ^= 0x7c;
++        hash = Math.imul(hash, 16777619) >>> 0;
++    }
++    return `${sorted.length}:${hash.toString(16)}`;
++}
++
++function isValidVector(q: unknown, s: unknown, expectedDim: number): q is Int8Array {
++    return (
++        q instanceof Int8Array &&
++        q.length === expectedDim &&
++        typeof s === 'number' &&
++        Number.isFinite(s) &&
++        s > 0
++    );
++}
++
++/** Build a consistent, read-only snapshot of indexed chunks and int8 vectors
++ *  for companion plugins without exposing mutable IndexedDB internals. */
++export async function buildCompanionExportSnapshot(
++    store: SeekExportStoreReader,
++    identity: SeekExportIdentityInput,
++    options: SeekCompanionExportOptions = {},
++): Promise<SeekCompanionExportSnapshot> {
++    const batchSize = normalizeExportBatchSize(options.batchSize);
++    const includeBodies = options.includeBodies !== false;
++    const expectedDim = identity.dim;
++
++    const metaBefore = await store.getMeta();
++    const filesBefore = await store.listFileRecords();
++    const allMetaBefore = await store.listAllMeta();
++
++    const filePaths = filesBefore.map((f) => f.note_path);
++    const digestBefore = digestFilePaths(filePaths);
++
++    const seenIds = new Set<string>();
++    const uniqueMeta: ChunkMeta[] = [];
++    for (const row of allMetaBefore) {
++        if (!row || typeof row.chunk_id !== 'string' || !row.chunk_id) continue;
++        if (seenIds.has(row.chunk_id)) continue;
++        seenIds.add(row.chunk_id);
++        uniqueMeta.push(row);
++    }
++
++    const limit =
++        typeof options.limit === 'number' &&
++        Number.isFinite(options.limit) &&
++        options.limit > 0
++            ? Math.floor(options.limit)
++            : uniqueMeta.length;
++    const selectedMeta = uniqueMeta.slice(0, limit);
++
++    const chunks: SeekCompanionExportChunk[] = [];
++    const missingLexBodyIds: string[] = [];
++    const missingVectorEntries: SeekCompanionExportChunk[] = [];
++
++    for (let i = 0; i < selectedMeta.length; i += batchSize) {
++        const batch = selectedMeta.slice(i, i + batchSize);
++        const batchIds = batch.map((m) => m.chunk_id);
++        const tiers = await store.getTiersByIds(batchIds);
++
++        for (let j = 0; j < batch.length; j++) {
++            const meta = batch[j];
++            const tier = tiers[j] ?? null;
++            const lexicalOnly = meta.lexicalOnly === true || tier?.chunk?.lexicalOnly === true;
++
++            const startLine =
++                Number.isInteger(meta.start_line) && meta.start_line >= 1
++                    ? meta.start_line
++                    : 1;
++            const endLine =
++                Number.isInteger(meta.end_line) && meta.end_line >= startLine
++                    ? meta.end_line
++                    : startLine;
++
++            let vector: Int8Array | null = null;
++            let scale: number | null = null;
++            if (!lexicalOnly && tier?.q && isValidVector(tier.q.q, tier.q.s, expectedDim)) {
++                vector = tier.q.q;
++                scale = tier.q.s;
++            }
++
++            const content =
++                includeBodies && typeof tier?.chunk?.content === 'string'
++                    ? tier.chunk.content
++                    : null;
++
++            const entry: SeekCompanionExportChunk = {
++                chunk_id: meta.chunk_id,
++                note_path: meta.note_path,
++                title: meta.title,
++                heading_path: Array.isArray(meta.heading_path) ? [...meta.heading_path] : [],
++                start_line: startLine,
++                end_line: endLine,
++                lexicalOnly,
++                content,
++                vector,
++                scale,
++            };
++            if (includeBodies && lexicalOnly && content === null) {
++                missingLexBodyIds.push(meta.chunk_id);
++            }
++            if (!lexicalOnly && vector === null) {
++                missingVectorEntries.push(entry);
++            }
++            chunks.push(entry);
++        }
++    }
++
++    if (includeBodies && missingLexBodyIds.length > 0) {
++        const bodyMap = await store.getBodiesMap(missingLexBodyIds);
++        for (const entry of chunks) {
++            if (entry.content === null && bodyMap.has(entry.chunk_id)) {
++                entry.content = bodyMap.get(entry.chunk_id) ?? null;
++            }
++        }
++    }
++
++    if (missingVectorEntries.length > 0) {
++        const allEmb = await store.listAllEmbeddings();
++        const embMap = new Map<string, QuantVec>();
++        const count = Math.min(allEmb.ids.length, allEmb.vecs.length);
++        for (let i = 0; i < count; i++) {
++            embMap.set(allEmb.ids[i], allEmb.vecs[i]);
++        }
++        for (const entry of missingVectorEntries) {
++            const vec = embMap.get(entry.chunk_id);
++            if (vec && isValidVector(vec.q, vec.s, expectedDim)) {
++                entry.vector = vec.q;
++                entry.scale = vec.s;
++            }
++        }
++    }
++
++    const metaAfter = await store.getMeta();
++    const filesAfter = await store.listFileRecords();
++    const allMetaAfter = await store.listAllMeta();
++    const digestAfter = digestFilePaths(filesAfter.map((f) => f.note_path));
++
++    const consistent =
++        metaBefore.lastIndexedAt === metaAfter.lastIndexedAt &&
++        filesBefore.length === filesAfter.length &&
++        allMetaBefore.length === allMetaAfter.length &&
++        digestBefore === digestAfter;
++
++    return {
++        version: SEEK_COMPANION_EXPORT_VERSION,
++        consistent,
++        meta: {
++            version: SEEK_COMPANION_EXPORT_VERSION,
++            pluginVersion: identity.pluginVersion,
++            embeddingDim: metaBefore.embeddingDim || expectedDim,
++            modelId: metaBefore.modelId ?? identity.modelId,
++            revision: metaBefore.revision ?? identity.revision,
++            chunkerVersion: metaBefore.chunkerVersion ?? identity.chunkerVersion,
++            lastIndexedAt: metaBefore.lastIndexedAt ?? null,
++            files: filesBefore.length,
++            chunks: allMetaBefore.length,
++        },
++        filePaths,
++        chunks,
++    };
++}
+diff --git a/src/main.ts b/src/main.ts
+index 85f00cd..cd092ad 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -31,6 +31,7 @@ import { Forensics } from './forensics';
+ import { RecentSearches } from './recents';
+ import { SearchOrchestrator, driftRecoveryDecision, shouldIndexPath, type SearchOverride, type ExperimentOverride } from './search';
+ import { formatSeekApiResponse, normalizeApiTopK, type SeekApiSearchOptions, type SeekApiSearchResponse } from './search-api';
++import { buildCompanionExportSnapshot, type SeekCompanionExportOptions, type SeekCompanionExportSnapshot } from './export-api';
+ import type { Bm25fKnobs } from './bm25f';
+ import { SeekSearchModal, TITLE_NAV_COVERAGE_MIN, titleNavCoverage, type IndexBanner, type ResultOpenInfo } from './search-modal';
+ import {
+@@ -2638,6 +2639,24 @@ export default class SeekPlugin extends Plugin {
+         return formatSeekApiResponse(cleaned, results);
+     }
+ 
++    /** Read-only companion index export API (e.g. obsidian-vault-search K_Notes publisher). */
++    async exportIndexForCompanion(
++        options?: SeekCompanionExportOptions,
++    ): Promise<SeekCompanionExportSnapshot> {
++        const id = pluginIdentity();
++        return buildCompanionExportSnapshot(
++            this.store,
++            {
++                pluginVersion: this.manifest.version,
++                modelId: id.modelId,
++                revision: id.revision,
++                dim: id.dim,
++                chunkerVersion: id.chunkerVersion,
++            },
++            options,
++        );
++    }
++
+     // Embedding-model DOWNLOAD status for the settings Model section — distinct from
+     // "loaded into memory" (which the search modal signals ambiently, so settings does
+     // not repeat it). Tries the parent-side Cache-API probe first; because parent
+-- 
+2.55.0.windows.5
+

@@ -16,14 +16,14 @@ export interface IndexBannerSpec {
     showAction: boolean;
 }
 
-export const INDEX_STALE_MSG = 'Seek needs to reindex your vault. Until then, search may only match keywords.';
-export const INDEX_SYNCING_MSG = 'A newer index is syncing from another device. Until it arrives, search may only match keywords.';
+export const INDEX_STALE_MSG = 'Seek이 볼트를 재인덱싱해야 합니다. 완료 전까지는 키워드만 검색될 수 있습니다.';
+export const INDEX_SYNCING_MSG = '다른 기기의 최신 인덱스를 동기화 중입니다. 도착 전까지는 키워드만 검색될 수 있습니다.';
 // A phone on the CPU with most of the vault still to index (main.ts withoutHeldNotes).
-export const INDEX_SLOW_CPU_MSG = 'Seek: indexing is slow on this device because it cannot use the GPU, so your vault is not indexed yet. Start it in Settings when you have time, or index on a desktop and let it sync.';
-export const INDEX_PEER_AHEAD_MSG = 'Another device has a newer index. Update Seek on this device to use it.';
+export const INDEX_SLOW_CPU_MSG = 'Seek: 이 기기에서는 GPU를 사용할 수 없어 인덱싱이 느립니다. 시간 여유가 있을 때 설정에서 시작하거나, 데스크톱에서 인덱싱 후 동기화하세요.';
+export const INDEX_PEER_AHEAD_MSG = '다른 기기에 최신 인덱스가 있습니다. 이 기기의 Seek를 업데이트하세요.';
 // Shown (rate-limited) when commits fail with QuotaExceededError. The un-committed files stay
 // dirty, so catch-up heals them once space frees up; the copy promises only that.
-export const INDEX_QUOTA_MSG = 'Seek: device storage is full, so some notes could not be indexed. Free up space and Seek will catch up automatically.';
+export const INDEX_QUOTA_MSG = 'Seek: 기기 저장 공간이 부족해 일부 노트를 인덱싱하지 못했습니다. 공간을 확보하면 자동으로 따라잡습니다.';
 
 // peerSyncPending = a peer's current-version sidecar is present but not fully synced. Don't
 // infer this from health === 'recovering': local drift recovery sets that too, and would

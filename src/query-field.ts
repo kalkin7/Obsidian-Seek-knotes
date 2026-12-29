@@ -589,7 +589,7 @@ export class PillQueryField implements QueryInput {
         // paints no caret into a zero-area box. CSS shows this bar only when the field is focused
         // and empty, and hides the native caret in that state so they never double up.
         this.caretEl = editWrap.createSpan({ cls: 'seek-caret' });
-        this.placeholderEl = editWrap.createSpan({ cls: 'seek-ph', text: 'Search your vault…' });
+        this.placeholderEl = editWrap.createSpan({ cls: 'seek-ph', text: '볼트 검색…' });
 
         this.suggEl = this.rootEl.createEl('ul', { cls: 'seek-sugg' });
         this.suggEl.hide();

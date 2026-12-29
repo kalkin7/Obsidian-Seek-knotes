@@ -241,7 +241,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         // against the ribbon list once, at layout-ready, so an icon added later can come up
         // missing. See RIBBON_TITLE; guarded by main-ribbon.test.ts.
         this.addRibbonIcon('search', RIBBON_TITLE, () => {
-            if (!this.orchestrator) { new Notice('Seek: still loading, try again in a moment'); return; }
+            if (!this.orchestrator) { new Notice('Seek: 아직 로딩 중입니다. 잠시 후 다시 시도하세요.'); return; }
             this.openSearchModal();
         });
         this.logger = new SeekLogger(this.app, this.manifest.id);
@@ -285,7 +285,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             if (demote === 'strike') {
                 this.crashStrike = true;   // the toast waits until the reindex job's state is known
             } else if (demote === 'demoted') {
-                new Notice('Seek: indexing on the GPU closed Obsidian twice, so this device now indexes on the CPU. You can switch back in Settings → Seek.', 10000);
+                new Notice('Seek: GPU 인덱싱 중 Obsidian가 두 번 종료되어 이 기기는 CPU로 인덱싱합니다. 설정 → Seek에서 다시 전환할 수 있습니다.', 10000);
             }
         }
 
@@ -759,7 +759,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     async prewarmModel(): Promise<void> {
         // Text-only: ensureModelLoaded fails fast, so a download request is a retry.
         if (this.textOnly || this.textOnlyRetry) {
-            if (!(await this.retryModelLoad())) new Notice('Seek: the search model still could not load. Search stays keyword-only.', 6000);
+            if (!(await this.retryModelLoad())) new Notice('Seek: 검색 모델을 여전히 불러오지 못했습니다. 키워드 전용 검색이 유지됩니다.', 6000);
             return;
         }
         await this.ensureModelLoaded();
@@ -1091,10 +1091,10 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             const path = await this.logger.writeReport(this.settings.redactReport);
             const file = this.app.vault.getAbstractFileByPath(path);
             if (file instanceof TFile) await this.app.workspace.getLeaf(false).openFile(file);
-            new Notice(`Seek: report written to ${path} (summary) and seek-report.json (full data)`, 6000);
+            new Notice(`Seek: 보고서를 ${path}(요약)와 seek-report.json(전체 데이터)에 저장했습니다.`, 6000);
         } catch (e) {
             await this.logger.appendError('generate-log', e);
-            new Notice('Seek: could not write the logging report. See the developer console.', 6000);
+            new Notice('Seek: 로깅 보고서를 작성하지 못했습니다. 개발자 콘솔을 확인하세요.', 6000);
         }
     }
 
@@ -1389,7 +1389,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             else modal.open();
         } catch (e) {
             this.logger.appendError('seek-search:open', e).catch(() => {});
-            new Notice('Seek: search failed to open. See the developer console.');
+            new Notice('Seek: 검색 창을 열지 못했습니다. 개발자 콘솔을 확인하세요.');
         } finally {
             // Modal lifecycle isn't observable from here; pop after open().
             this.popTaskContext('search');
@@ -1401,8 +1401,8 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     private async openTopResult(query: string): Promise<void> {
         if (!query.trim()) { this.openSearchModal(); return; }
         const orchestrator = this.orchestrator;
-        if (!orchestrator) { new Notice('Seek: still loading, try again in a moment'); return; }
-        const notice = new Notice(`Seek: searching “${query}”…`, 0);
+        if (!orchestrator) { new Notice('Seek: 아직 로딩 중입니다. 잠시 후 다시 시도하세요.'); return; }
+        const notice = new Notice(`Seek: “${query}” 검색 중…`, 0);
         this.pushTaskContext('search');
         try {
             const { results } = await this.withQueryInFlight(async () => {
@@ -1412,9 +1412,9 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             });
             notice.hide();
             const top = results[0];
-            if (!top) { new Notice(`Seek: no results for “${query}”`); return; }
+            if (!top) { new Notice(`Seek: “${query}”에 대한 결과가 없습니다.`); return; }
             const file = this.app.vault.getAbstractFileByPath(top.note_path);
-            if (!(file instanceof TFile)) { new Notice(`Seek: top result not on disk (${top.note_path})`); return; }
+            if (!(file instanceof TFile)) { new Notice(`Seek: 최상위 결과가 디스크에 없습니다 (${top.note_path})`); return; }
             // Same landing as a modal click on this row.
             const leaf = this.app.workspace.getLeaf(false);
             await leaf.openFile(file);
@@ -1422,7 +1422,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         } catch (e) {
             notice.hide();
             this.logger.appendError('seek:protocol-open', e).catch(() => {});
-            new Notice('Seek: could not open the result. See the developer console.');
+            new Notice('Seek: 결과를 열지 못했습니다. 개발자 콘솔을 확인하세요.');
         } finally {
             this.popTaskContext('search');
         }
@@ -1578,7 +1578,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         try {
             await this.ensureModelLoaded();
         } catch (e) {
-            new Notice('Seek: the model could not load, so the rebuild stays paused.', 6000);
+            new Notice('Seek: 모델을 불러오지 못해 재구축이 일시중지 상태로 유지됩니다.', 6000);
             throw e;
         }
         if (!this.indexPaused) return;
@@ -1605,7 +1605,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     async joinPeerReindex(job: ReindexJob, onProgress?: (msg: string) => void): Promise<void> {
         if (!this.orchestrator) return;
         if (this.orchestrator.isWriting()) {
-            new Notice('Seek: indexing is already running.', 4000);
+            new Notice('Seek: 이미 인덱싱 중입니다.', 4000);
             return;
         }
         // Model first: joining drops this device's index, and a device whose model
@@ -1615,7 +1615,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         try {
             await this.ensureModelLoaded();
         } catch (e) {
-            new Notice('Seek: the model could not load, so this device kept its index.', 6000);
+            new Notice('Seek: 모델을 불러오지 못해 이 기기의 인덱스를 유지했습니다.', 6000);
             throw e;
         } finally {
             this.joinStarting = false;
@@ -1726,7 +1726,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     async runFullReindex(opts?: { skipConfirm?: boolean; onProgress?: (msg: string) => void }): Promise<boolean> {
         // Refuse to stack: the write mutex would queue a second full rebuild behind the first.
         if (this.orchestrator.isWriting()) {
-            new Notice('Seek: a reindex is already running.', 4000);
+            new Notice('Seek: 이미 재인덱싱이 진행 중입니다.', 4000);
             return false;
         }
         if (this.textOnly) {
@@ -1738,12 +1738,12 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             if (!(await new ConfirmModal(this.app, message).openAndConfirm())) return false;
             // Re-check: another reindex could have started while the dialog was open.
             if (this.orchestrator.isWriting()) {
-                new Notice('Seek: a reindex is already running.', 4000);
+                new Notice('Seek: 이미 재인덱싱이 진행 중입니다.', 4000);
                 return false;
             }
         }
 
-        new Notice('Seek: full reindex starting…', 4000);
+        new Notice('Seek: 전체 재인덱싱을 시작합니다…', 4000);
         this.pushTaskContext('indexing');
         this.flushQueue.hold();
         let completed = false;
@@ -1752,7 +1752,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             await this.ensureModelLoaded();
             if (this.indexPauseRequested) {     // paused before the old index was dropped: keep it
                 this.indexPauseRequested = false;
-                new Notice('Seek: reindex stopped before it began. Your index is unchanged.', 6000);
+                new Notice('Seek: 재인덱싱이 시작 전에 중단되었습니다. 인덱스는 변경되지 않았습니다.', 6000);
                 return false;
             }
             this.orchestrator.invalidateBm25Cache();
@@ -1767,7 +1767,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             if (result.paused) {
                 this.indexPauseRequested = false;
                 this.indexPaused = true;
-                new Notice(`Seek: indexing paused after ${result.committedFilePaths.length} notes. Resume to finish.`, 6000);
+                new Notice(`Seek: ${result.committedFilePaths.length}개 노트 후 인덱싱이 일시중지되었습니다. 재개하면 이어서 처리합니다.`, 6000);
                 return true;
             }
             completed = true;
@@ -1783,7 +1783,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
                 `${(result.totalDurationMs / 1000).toFixed(1)} s`,
                 ...(failed > 0 ? [`${failed} to retry`] : []),
             ].join(' · ');
-            new Notice(`Seek reindex: ${summary}`, 10000);
+            new Notice(`Seek 재인덱싱: ${summary}`, 10000);
 
             await this.emitStorageSnapshot('post-reindex');
             // A full reindex is the terminal recovery: clear all health state.
@@ -1795,7 +1795,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             return true;
         } catch (e) {
             await this.logger.appendError('seek-full-reindex', e);
-            new Notice('Seek reindex: ❌ failed. See the logging report (Settings → Seek).', 10000);
+            new Notice('Seek 재인덱싱: ❌ 실패. 로깅 보고서(설정 → Seek)를 확인하세요.', 10000);
             return false;
         } finally {
             this.popTaskContext('indexing');
@@ -2258,9 +2258,9 @@ class ConfirmModal extends Modal {
             this.contentEl.createEl('p', { text: line });
         }
         const buttons = this.contentEl.createDiv({ cls: 'modal-button-container' });
-        const proceed = buttons.createEl('button', { text: 'Proceed', cls: 'mod-cta' });
+        const proceed = buttons.createEl('button', { text: '계속', cls: 'mod-cta' });
         proceed.addEventListener('click', () => this.settle(true));
-        const cancel = buttons.createEl('button', { text: 'Cancel' });
+        const cancel = buttons.createEl('button', { text: '취소' });
         cancel.addEventListener('click', () => this.settle(false));
     }
 

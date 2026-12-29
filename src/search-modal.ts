@@ -533,39 +533,39 @@ export class SeekSearchModal extends Modal {
             build(g);
         };
         const kbd = (g: HTMLElement, key: string) => g.createEl('kbd', { text: key });
-        grp(g => { kbd(g, '↑'); kbd(g, '↓'); g.createSpan({ text: ' navigate' }); });
-        grp(g => { kbd(g, '↵'); g.createSpan({ text: ' open' }); });
+        grp(g => { kbd(g, '↑'); kbd(g, '↓'); g.createSpan({ text: ' 이동' }); });
+        grp(g => { kbd(g, '↵'); g.createSpan({ text: ' 열기' }); });
         // The hint names the configured alt-open destination.
         const altLabel: Record<'tab' | 'split' | 'window', string> = {
             tab: ' new tab', split: ' new split', window: ' new window',
         };
         grp(g => { kbd(g, '⌘'); kbd(g, '↵'); g.createSpan({ text: altLabel[this.altOpenTarget()] }); }, 'seek-foot-grp-alt');
-        grp(g => { kbd(g, 'tab'); g.createSpan({ text: ' fill autosuggest' }); }, 'seek-foot-grp-autosuggest');
+        grp(g => { kbd(g, 'tab'); g.createSpan({ text: ' 자동완성 채우기' }); }, 'seek-foot-grp-autosuggest');
         if (Platform.isMacOS) {
-            grp(g => { kbd(g, '⇧'); kbd(g, '↵'); g.createSpan({ text: ' insert link' }); }, 'seek-foot-grp-insertlink');
+            grp(g => { kbd(g, '⇧'); kbd(g, '↵'); g.createSpan({ text: ' 링크 삽입' }); }, 'seek-foot-grp-insertlink');
         } else {
-            grp(g => { kbd(g, 'Shift'); kbd(g, '↵'); g.createSpan({ text: ' insert link' }); }, 'seek-foot-grp-insertlink');
+            grp(g => { kbd(g, 'Shift'); kbd(g, '↵'); g.createSpan({ text: ' 링크 삽입' }); }, 'seek-foot-grp-insertlink');
         }
         // A real action, not a hint: the click is also the user gesture that the clipboard write
         // needs on mobile WKWebView.
         grp(g => {
-            const link = g.createEl('a', { cls: 'seek-foot-link', text: '⧉ copy link' });
+            const link = g.createEl('a', { cls: 'seek-foot-link', text: '⧉ 링크 복사' });
             link.setAttr('role', 'button');
             link.addEventListener('click', () => void this.copySearchLink());
         });
         foot.createSpan({ cls: 'seek-foot-spacer' });
-        grp(g => { kbd(g, 'esc'); g.createSpan({ text: ' close' }); });
+        grp(g => { kbd(g, 'esc'); g.createSpan({ text: ' 닫기' }); });
     }
 
     // Copy an obsidian://seek deep link for the current query. The query must be percent-encoded,
     // or a `#tag` filter truncates the link at the URL fragment.
     private async copySearchLink(): Promise<void> {
         const query = this.lastQuery.trim();
-        if (!query) { new Notice('Seek: type a search first'); return; }
+        if (!query) { new Notice('Seek: 먼저 검색어를 입력하세요.'); return; }
         const url = `obsidian://seek?vault=${encodeURIComponent(this.app.vault.getName())}&query=${encodeURIComponent(query)}`;
         try {
             await navigator.clipboard.writeText(url);
-            new Notice('Seek: search link copied');
+            new Notice('Seek: 검색 링크를 복사했습니다.');
         } catch {
             // The clipboard can reject; show the URL so it can be copied by hand.
             new Notice(url, 8000);
@@ -767,9 +767,9 @@ export class SeekSearchModal extends Modal {
         this.currentResults = [];
         this.resultsEl.removeClass('is-loading');
         const box = this.resultsEl.createDiv({ cls: 'seek-empty seek-noindex' });
-        box.createDiv({ cls: 'seek-noindex-title', text: 'Your vault isn’t indexed yet' });
-        box.createDiv({ cls: 'seek-empty-sub', text: 'Seek needs to build a search index before it can find anything.' });
-        box.createEl('button', { cls: 'seek-noindex-btn mod-cta', text: 'Open Seek settings to index' })
+        box.createDiv({ cls: 'seek-noindex-title', text: '아직 볼트가 인덱싱되지 않았습니다' });
+        box.createDiv({ cls: 'seek-empty-sub', text: '검색하려면 먼저 검색 인덱스를 구축해야 합니다.' });
+        box.createEl('button', { cls: 'seek-noindex-btn mod-cta', text: 'Seek 설정에서 인덱싱하기' })
             .addEventListener('click', () => this.openSeekSettings());
     }
 
@@ -794,7 +794,7 @@ export class SeekSearchModal extends Modal {
         banner.toggleClass('is-info', notice.tone === 'info');
         banner.createSpan({ cls: 'seek-index-banner-msg', text: notice.message });
         if (notice.showAction) {
-            banner.createEl('button', { cls: 'seek-index-banner-btn mod-cta', text: 'Open settings' })
+            banner.createEl('button', { cls: 'seek-index-banner-btn mod-cta', text: '설정 열기' })
                 .addEventListener('click', () => this.openSeekSettings());
         } else if (notice.action) {
             const action = notice.action;
@@ -887,7 +887,7 @@ export class SeekSearchModal extends Modal {
             // the background, so a since-populated index clears the flag instead of reading "not
             // indexed" all session.
             if (this.indexEmpty) { this.renderNoIndex(); void this.checkIndexState(); return; }
-            container.createDiv({ cls: 'seek-empty', text: 'No notes match.' });
+            container.createDiv({ cls: 'seek-empty', text: '일치하는 노트가 없습니다.' });
             return;
         }
         // Results prove the index is populated.
@@ -1178,7 +1178,7 @@ export class SeekSearchModal extends Modal {
     private insertResultLink(r: ScoredChunk): void {
         const file = this.app.vault.getAbstractFileByPath(r.note_path);
         if (!(file instanceof TFile) || !isInsertableMarkdownFile(file)) {
-            new Notice('Seek: cannot insert a link to this result');
+            new Notice('Seek: 이 결과에 링크를 삽입할 수 없습니다.');
             return;
         }
 
@@ -1193,7 +1193,7 @@ export class SeekSearchModal extends Modal {
         const moved = (this.insertView?.file ?? null) !== this.insertFile;   // the pane shows another note now
         const result = moved ? { ok: false } : insertLinkInEditor(this.app, link, { view: this.insertView });
         if (!result.ok) {
-            new Notice('Seek: open a note to insert the link into');
+            new Notice('Seek: 링크를 삽입할 노트를 먼저 여세요.');
             return;
         }
         this.close();

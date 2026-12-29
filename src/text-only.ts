@@ -38,14 +38,14 @@ export function networkRetryDelayMs(tries: number): number {
     return tries === 0 ? 0 : 60_000 * 2 ** (tries - 1);
 }
 
-export const TEXT_ONLY_BANNER_MSG = 'Keyword search only: the search model could not load on this device.';
-export const NETWORK_BANNER_MSG = 'Keyword search only: the search model has not finished downloading.';
-export const NETWORK_NOTICE = 'Seek: the search model could not download, so search is keyword-only for now. Seek tries again when you are back online or reopen the app.';
-export const TEXT_ONLY_RETRY_LABEL = 'Retry';
-export const TEXT_ONLY_RETRYING_MSG = 'Loading the search model…';
-export const TEXT_ONLY_NOTICE = 'Seek: the search model could not load, so search is keyword-only for now. Retry from the search window or Settings.';
-export const TEXT_ONLY_INDEX_BLOCKED = 'Seek: indexing needs the search model, which is not loaded. Retry the model in Settings first.';
-export const TEXT_ONLY_SETTING_NAME = 'Keyword search only';
+export const TEXT_ONLY_BANNER_MSG = '키워드 검색 전용: 이 기기에서 검색 모델을 불러오지 못했습니다.';
+export const NETWORK_BANNER_MSG = '키워드 검색 전용: 검색 모델 다운로드가 완료되지 않았습니다.';
+export const NETWORK_NOTICE = 'Seek: 검색 모델을 다운로드하지 못해 지금은 키워드 전용 검색입니다. 온라인 상태가 되거나 앱을 다시 열면 재시도합니다.';
+export const TEXT_ONLY_RETRY_LABEL = '재시도';
+export const TEXT_ONLY_RETRYING_MSG = '검색 모델 불러오는 중…';
+export const TEXT_ONLY_NOTICE = 'Seek: 검색 모델을 불러오지 못해 지금은 키워드 전용 검색입니다. 검색 창이나 설정에서 재시도하세요.';
+export const TEXT_ONLY_INDEX_BLOCKED = 'Seek: 인덱싱에는 검색 모델이 필요하지만 로드되지 않았습니다. 먼저 설정에서 모델을 재시도하세요.';
+export const TEXT_ONLY_SETTING_NAME = '키워드 검색 전용';
 
 // One line per rung for Settings, from the child's combined error
 // ('model load failed on both paths — webgpu: A || wasm: B'), or the whole message
@@ -58,16 +58,16 @@ export function textOnlyReasons(error: string): string[] {
 }
 
 export function textOnlySettingDesc(state: TextOnlyState): string {
-    const why = state.network ? 'The search model could not download' : 'The search model could not load on this device';
-    return why + ', so search matches keywords only. '
-        + 'New and edited notes are indexed once the model loads; nothing else is lost. '
+    const why = state.network ? '검색 모델을 다운로드하지 못했습니다' : '이 기기에서 검색 모델을 불러오지 못했습니다';
+    return why + ', 그래서 지금은 키워드만 검색됩니다. '
+        + '새 노트와 수정한 노트는 모델이 로드되면 인덱싱되며, 다른 데이터는 손실되지 않습니다. '
         + textOnlyReasons(state.error).join(' · ');
 }
 
 // For the Compute row in Settings: the loaded backend, not the requested one.
 export function computeNowLine(backend: 'webgpu' | 'wasm' | null, textOnly: boolean): string {
-    if (textOnly) return 'Right now: the model could not load, search is keyword-only.';
-    if (backend === 'webgpu') return 'Right now: running on the GPU.';
-    if (backend === 'wasm') return 'Right now: running on the CPU.';
-    return 'Right now: the model is not loaded.';
+    if (textOnly) return '현재: 모델을 불러오지 못해 키워드 전용 검색 중입니다.';
+    if (backend === 'webgpu') return '현재: GPU에서 실행 중입니다.';
+    if (backend === 'wasm') return '현재: CPU에서 실행 중입니다.';
+    return '현재: 모델이 로드되지 않았습니다.';
 }

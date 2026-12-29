@@ -30,9 +30,9 @@ const RESUME_LABEL_DELAY_MS = 3000;
 // `backend` is the device the model actually loaded on (plugin.activeBackend), not the request.
 // Why a device is on CPU belongs to the compute control.
 function backendLine(backend: Device | null, engine: 'ort' | 'wgsl' | null = null): string {
-    if (backend === null) return 'Loading the model…';
-    if (engine === 'wgsl') return 'Indexing on GPU (Seek engine)';
-    return backend === 'webgpu' ? 'Indexing on GPU (WebGPU)' : 'Indexing on CPU';
+    if (backend === null) return '모델 불러오는 중…';
+    if (engine === 'wgsl') return 'GPU 인덱싱 중 (Seek 엔진)';
+    return backend === 'webgpu' ? 'GPU 인덱싱 중 (WebGPU)' : 'CPU 인덱싱 중';
 }
 
 const GITHUB_URL = 'https://github.com/ryan-manor/Obsidian-Seek';
@@ -57,6 +57,7 @@ type Stage = 'Off' | 'Default' | 'High';
 // strategy; High still helps the keyword-weighted one. Persisted off-grid values snap to the
 // nearest stage.
 const TITLE_STAGES: Stage[] = ['Off', 'Default', 'High'];
+const STAGE_KO: Record<Stage, string> = { Off: '끔', Default: '기본', High: '높음' };
 const TITLE_VALUE: Record<Stage, number> = { Off: 0, Default: 0.15, High: 0.25 };
 function titleStageOf(v: number): Stage {
     let best: Stage = 'Default';
@@ -87,6 +88,9 @@ function recencyStageOf(eps: number): Stage {
 // drift from the shipped value. Any other persisted value shows as the nearer stage.
 type Strategy = 'Default' | 'Keyword weighted';
 const STRATEGIES: Strategy[] = ['Default', 'Keyword weighted'];
+const STRATEGY_KO: Record<Strategy, string> = { Default: '기본', 'Keyword weighted': '키워드 가중' };
+const STRATEGY_FROM_KO: Record<string, Strategy> = { '기본': 'Default', '키워드 가중': 'Keyword weighted' };
+const STAGE_FROM_KO: Record<string, Stage> = { '끔': 'Off', '기본': 'Default', '높음': 'High' };
 const STRATEGY_VALUE: Record<Strategy, number> = { Default: DEFAULT_SETTINGS.denseWeight, 'Keyword weighted': 0.65 };
 function strategyOf(denseWeight: number): Strategy {
     const d = (k: Strategy) => Math.abs(STRATEGY_VALUE[k] - denseWeight);
@@ -233,7 +237,7 @@ export class SeekSettingTab extends PluginSettingTab {
     }
 
     private renderIndex(containerEl: HTMLElement): void {
-        new Setting(containerEl).setName('Index').setHeading();
+        new Setting(containerEl).setName('인덱스').setHeading();
 
         this.renderStatusCard(containerEl);
 
@@ -257,60 +261,60 @@ export class SeekSettingTab extends PluginSettingTab {
         const adv = containerEl.createDiv({ cls: 'seek-adv' });
 
         new Setting(adv)
-            .setName('Index Base files')
-            .setDesc('Include your Obsidian Bases (.base files) in the search index, so a Base shows up by its name and filters. Takes effect on the next full reindex.')
+            .setName('Base 파일 인덱싱')
+            .setDesc('Obsidian Bases(.base 파일)를 검색 인덱스에 포함합니다. 다음 전체 재인덱싱부터 적용됩니다.')
             .addToggle(t => t.setValue(this.s.indexBases).onChange(async v => { this.s.indexBases = v; await this.save(); }));
 
         new Setting(adv)
-            .setName('Honor excluded folders')
-            .setDesc("Skip files in Obsidian's Settings → Files & Links → Excluded files (e.g. Archive). Takes effect on the next full reindex.")
+            .setName('제외 폴더 존중')
+            .setDesc('Obsidian 설정 → 파일 및 링크 → 제외된 파일(예: Archive)에 있는 파일을 건너뜁니다. 다음 전체 재인덱싱부터 적용됩니다.')
             .addToggle(t => t.setValue(this.s.honorIgnoredFolders).onChange(async v => { this.s.honorIgnoredFolders = v; await this.save(); }));
 
         // Built as DOM because a setDesc() string renders without line breaks.
-        const indexLoc = new Setting(adv).setName('Index location');
-        indexLoc.descEl.createDiv({ text: 'This is where the synced index folder lives.' });
+        const indexLoc = new Setting(adv).setName('인덱스 위치');
+        indexLoc.descEl.createDiv({ text: '동기화되는 인덱스 폴더가 저장되는 위치입니다.' });
         const locList = indexLoc.descEl.createEl('ul', { cls: 'seek-desc-list' });
         const locHidden = locList.createEl('li');
-        locHidden.createEl('strong', { text: 'Hidden (default): ' });
+        locHidden.createEl('strong', { text: '숨김(기본값): ' });
         // Literal '.obsidian', NOT vault.configDir: the sidecar is pinned to the default config
         // folder (main.ts DEFAULT_CONFIG_DIR), also for users with a renamed one.
-        locHidden.createSpan({ text: `inside the hidden .obsidian config folder.` });
+        locHidden.createSpan({ text: `숨겨진 .obsidian 설정 폴더 안에 저장합니다.` });
         const locRoot = locList.createEl('li');
-        locRoot.createEl('strong', { text: 'Vault root: ' });
-        locRoot.createSpan({ text: 'a visible "Seek Index" folder will appear in your vault. Choose this only if you use Obsidian Sync with a mobile or tablet override config folder.' });
+        locRoot.createEl('strong', { text: '볼트 루트: ' });
+        locRoot.createSpan({ text: '볼트에 보이는 "Seek Index" 폴더가 생성됩니다. 모바일/태블릿에서 설정 폴더를 따로 지정해 Obsidian Sync를 쓰는 경우에만 선택하세요.' });
         const locCustom = locList.createEl('li');
-        locCustom.createEl('strong', { text: 'Custom: ' });
-        locCustom.createSpan({ text: 'a folder you choose inside the vault, such as 9_system/seek-index. Use a dedicated folder for Seek files.' });
-        indexLoc.descEl.createDiv({ text: 'Takes effect after reloading Seek. Existing sidecar files move to the new folder when possible.' });
+        locCustom.createEl('strong', { text: '사용자 지정: ' });
+        locCustom.createSpan({ text: '볼트 안의 원하는 폴더(예: 9_system/seek-index)를 지정합니다. Seek 파일 전용 폴더를 사용하세요.' });
+        indexLoc.descEl.createDiv({ text: 'Seek를 재적재한 뒤 적용됩니다. 기존 사이드카 파일은 가능한 경우 새 폴더로 이동합니다.' });
         indexLoc.addDropdown(dd => dd
-            .addOption('config', `Hidden (.obsidian, recommended)`)
-            .addOption('visible', 'Vault root (Seek Index/)')
-            .addOption('custom', 'Custom vault folder')
+            .addOption('config', `숨김(.obsidian, 권장)`)
+            .addOption('visible', '볼트 루트 (Seek Index/)')
+            .addOption('custom', '볼트 내 사용자 지정 폴더')
             .setValue(this.s.sidecarIndexLocation)
             .onChange(async v => {
                 this.s.sidecarIndexLocation = v as SidecarIndexLocation;
                 await this.save();
                 this.rerender();
-                new Notice('Seek: index location changed — reload Seek (or restart Obsidian) for it to take effect.', 8000);
+                new Notice('Seek: 인덱스 위치가 변경되었습니다. Seek를 재적재하거나 Obsidian를 재시작하면 적용됩니다.', 8000);
             }));
 
         if (this.s.sidecarIndexLocation === 'custom') {
             new Setting(adv)
-                .setName('Custom index folder')
-                .setDesc('Vault-relative path only. Absolute paths, .., and .obsidian are not allowed. Saved when you leave the field.')
+                .setName('사용자 지정 인덱스 폴더')
+                .setDesc('볼트 기준 상대 경로만 입력하세요. 절대 경로, .., .obsidian은 허용되지 않습니다. 입력란을 벗어나면 저장됩니다.')
                 .addText(text => {
                     text.setPlaceholder('9_system/seek-index').setValue(this.s.sidecarIndexCustomPath);
                     text.inputEl.addEventListener('blur', () => {
                         const normalized = parseSidecarCustomPath(text.getValue());
                         if (!normalized) {
                             text.setValue(this.s.sidecarIndexCustomPath);
-                            new Notice('Seek: enter a safe vault-relative folder path (for example 9_system/seek-index).', 5000);
+                            new Notice('Seek: 안전한 볼트 상대 경로를 입력하세요(예: 9_system/seek-index).', 5000);
                             return;
                         }
                         if (normalized === this.s.sidecarIndexCustomPath) return;
                         this.s.sidecarIndexCustomPath = normalized;
                         void this.save().then(() => {
-                            new Notice('Seek: custom index folder saved — reload Seek for it to take effect.', 6000);
+                            new Notice('Seek: 사용자 지정 인덱스 폴더가 저장되었습니다. Seek를 재적재하면 적용됩니다.', 6000);
                         });
                     });
                 });
@@ -321,10 +325,10 @@ export class SeekSettingTab extends PluginSettingTab {
         const card = containerEl.createDiv({ cls: 'seek-status-card' });
 
         const STATE: Record<string, { tone: string; label: string }> = {
-            none: { tone: 'mid', label: 'No index' },
-            ok: { tone: 'good', label: 'Up to date' },
-            indexing: { tone: 'accent', label: 'Indexing…' },
-            error: { tone: 'bad', label: 'Index error' },
+            none: { tone: 'mid', label: '인덱스 없음' },
+            ok: { tone: 'good', label: '최신 상태' },
+            indexing: { tone: 'accent', label: '인덱싱 중…' },
+            error: { tone: 'bad', label: '인덱스 오류' },
         };
         const state = this.statusState();
         const st = STATE[state];
@@ -333,7 +337,7 @@ export class SeekSettingTab extends PluginSettingTab {
         const work = state === 'indexing' && this.reindexPhase === 'idle'
             ? this.plugin.incrementalWork : null;
         const label = work
-            ? `Indexing ${work.files.toLocaleString()} changed ${work.files === 1 ? 'note' : 'notes'}…`
+            ? `변경된 노트 ${work.files.toLocaleString()}개 인덱싱 중…`
             : st.label;
 
         const health = card.createDiv({ cls: 'seek-status-health' });
@@ -349,28 +353,28 @@ export class SeekSettingTab extends PluginSettingTab {
         };
         const n = (x: number) => x.toLocaleString();
         if (this.stats) {
-            metric(n(this.stats.files), 'files');
-            metric(n(this.stats.chunks), 'chunks');
+            metric(n(this.stats.files), '파일');
+            metric(n(this.stats.chunks), '청크');
             const last = card.createDiv({ cls: 'seek-status-metric seek-status-last' });
             if (this.stats.lastFullAt) {
                 const dur = this.stats.lastFullDurationMs != null
                     ? ` · ${(this.stats.lastFullDurationMs / 1000).toFixed(1)}s` : '';
-                last.createDiv({ cls: 'seek-status-mlabel', text: 'last full index' });
+                last.createDiv({ cls: 'seek-status-mlabel', text: '마지막 전체 인덱싱' });
                 last.createDiv({ cls: 'seek-status-value seek-status-stamp', text: `${fmtStamp(this.stats.lastFullAt)}${dur}` });
                 // A catch-up ran since the full reindex.
                 if (this.stats.lastUpdatedAt && this.stats.lastUpdatedAt > this.stats.lastFullAt) {
-                    last.createDiv({ cls: 'seek-status-updated', text: `updated ${fmtStamp(this.stats.lastUpdatedAt)}` });
+                    last.createDiv({ cls: 'seek-status-updated', text: `업데이트 ${fmtStamp(this.stats.lastUpdatedAt)}` });
                 }
             } else if (this.stats.lastUpdatedAt) {
                 // No full reindex survives in the log. A catch-up's duration isn't meaningful here.
-                last.createDiv({ cls: 'seek-status-mlabel', text: 'last updated' });
+                last.createDiv({ cls: 'seek-status-mlabel', text: '마지막 업데이트' });
                 last.createDiv({ cls: 'seek-status-value seek-status-stamp', text: fmtStamp(this.stats.lastUpdatedAt) });
             } else {
-                last.createDiv({ cls: 'seek-status-mlabel', text: 'last full index' });
-                last.createDiv({ cls: 'seek-status-value seek-status-stamp', text: 'never' });
+                last.createDiv({ cls: 'seek-status-mlabel', text: '마지막 전체 인덱싱' });
+                last.createDiv({ cls: 'seek-status-value seek-status-stamp', text: '없음' });
             }
         } else {
-            metric('…', 'loading');
+            metric('…', '불러오는 중');
         }
     }
 
@@ -397,7 +401,7 @@ export class SeekSettingTab extends PluginSettingTab {
             // Offered for a resume too: Pause always means stop now. "Pausing…" covers
             // the dispatch already on the device.
             setting.addButton(b => {
-                b.setButtonText(this.pausing ? 'Pausing…' : 'Pause');
+                b.setButtonText(this.pausing ? '일시중지 중…' : '일시중지');
                 if (this.pausing) b.setDisabled(true);
                 else b.onClick(() => this.pauseReindex());
             });
@@ -409,9 +413,9 @@ export class SeekSettingTab extends PluginSettingTab {
 
         if (this.reindexPhase === 'paused') {
             new Setting(containerEl)
-                .setName('Indexing paused')
-                .setDesc(`${this.reindexDone.toLocaleString()} of ${this.reindexTotal.toLocaleString()} notes indexed. The rest stay queued — resume to finish. Notes you add or change while paused are picked up automatically.`)
-                .addButton(b => b.setButtonText('Resume').setCta().onClick(() => this.resumeReindex()));
+                .setName('인덱싱 일시중지됨')
+                .setDesc(`${this.reindexTotal.toLocaleString()}개 노트 중 ${this.reindexDone.toLocaleString()}개 인덱싱 완료. 나머지는 대기 중이며 재개하면 이어서 처리합니다. 일시중지 중 추가/수정한 노트도 자동으로 반영됩니다.`)
+                .addButton(b => b.setButtonText('재개').setCta().onClick(() => this.resumeReindex()));
             this.renderReindexNote(containerEl);
             return;
         }
@@ -421,10 +425,10 @@ export class SeekSettingTab extends PluginSettingTab {
 
         if (this.reindexPhase === 'confirm') {
             new Setting(containerEl)
-                .setName('Full reindex')
-                .setDesc("This deletes the current index and re-indexes every note. This may take a few minutes, depending on the size of your vault. Until it finishes, search only finds notes that have been re-indexed.")
-                .addButton(b => b.setButtonText('Cancel').onClick(() => { this.reindexPhase = 'idle'; this.rerender(); }))
-                .addButton(b => b.setButtonText('Delete & reindex').setWarning().onClick(() => this.startReindex()));
+                .setName('전체 재인덱싱')
+                .setDesc('현재 인덱스를 삭제하고 모든 노트를 다시 인덱싱합니다. 볼트 크기에 따라 몇 분 걸릴 수 있으며, 완료 전까지는 다시 인덱싱된 노트만 검색됩니다.')
+                .addButton(b => b.setButtonText('취소').onClick(() => { this.reindexPhase = 'idle'; this.rerender(); }))
+                .addButton(b => b.setButtonText('삭제 후 재인덱싱').setWarning().onClick(() => this.startReindex()));
             this.renderReindexNote(containerEl);
             return;
         }
@@ -432,17 +436,17 @@ export class SeekSettingTab extends PluginSettingTab {
         // No index yet, so there is nothing to delete or confirm.
         if (this.statusState() === 'none') {
             new Setting(containerEl)
-                .setName('Build index')
-                .setDesc('Index every note so Seek can search your vault. This may take a few minutes on a large vault.')
-                .addButton(b => b.setButtonText('Build index').setCta().onClick(() => this.startReindex()));
+                .setName('인덱스 구축')
+                .setDesc('Seek이 볼트를 검색할 수 있도록 모든 노트를 인덱싱합니다. 큰 볼트에서는 몇 분 걸릴 수 있습니다.')
+                .addButton(b => b.setButtonText('인덱스 구축').setCta().onClick(() => this.startReindex()));
             this.renderReindexNote(containerEl);
             return;
         }
 
         new Setting(containerEl)
-            .setName('Full reindex')
-            .setDesc('Rebuild the whole search index from scratch.')
-            .addButton(b => b.setButtonText('Reindex…').setWarning().onClick(() => { this.reindexPhase = 'confirm'; this.rerender(); }));
+            .setName('전체 재인덱싱')
+            .setDesc('검색 인덱스 전체를 처음부터 다시 구축합니다.')
+            .addButton(b => b.setButtonText('재인덱싱…').setWarning().onClick(() => { this.reindexPhase = 'confirm'; this.rerender(); }));
         this.renderReindexNote(containerEl);
     }
 
@@ -454,7 +458,7 @@ export class SeekSettingTab extends PluginSettingTab {
         new Setting(containerEl)
             .setName(`Reindex ${verb} on ${where}`)
             .setDesc(`A full reindex started on ${where} is ${verb}.${count} Resume it here: notes already indexed there are copied over, and this device indexes the rest. Its own index is replaced.`)
-            .addButton(b => b.setButtonText('Resume here').setCta().onClick(() => this.joinPeerReindex(peer.job)));
+            .addButton(b => b.setButtonText('여기서 재개').setCta().onClick(() => this.joinPeerReindex(peer.job)));
     }
 
     // Join a peer's rebuild. Runs like a resume; the bar starts from whatever was hydrated.
@@ -531,7 +535,7 @@ export class SeekSettingTab extends PluginSettingTab {
     private renderReindexNote(containerEl: HTMLElement): void {
         containerEl.createDiv({
             cls: 'seek-hint',
-            text: 'Building the index re-embeds every note and isn’t recommended on a mobile phone. Run it on a computer, and your phone will sync the finished index automatically.',
+            text: '인덱스를 구축하면 모든 노트를 다시 임베딩하므로 모바일에서는 권장하지 않습니다. 컴퓨터에서 실행하면 완성된 인덱스가 휴대폰으로 자동 동기화됩니다.',
         });
     }
 
@@ -590,22 +594,22 @@ export class SeekSettingTab extends PluginSettingTab {
 
     // ---- Relevance -----------------------------------------------------------------
     private renderRelevance(containerEl: HTMLElement): void {
-        new Setting(containerEl).setName('Relevance').setHeading();
+        new Setting(containerEl).setName('관련도').setHeading();
 
         const intro = containerEl.createDiv({ cls: 'seek-rel-intro' });
-        intro.createDiv({ cls: 'seek-rel-title', text: 'How Seek ranks' });
+        intro.createDiv({ cls: 'seek-rel-title', text: 'Seek 순위 결정 방식' });
         intro.createDiv({
             cls: 'setting-item-description',
-            text: 'Seek blends conceptual meaning with exact keywords, and can optionally apply bonuses for recency and exact title matching. It is strongly recommended to leave the search strategy on Default.',
+            text: 'Seek은 개념적 의미와 정확한 키워드를 혼합하며, 최신성과 제목 일치에 보너스를 줄 수 있습니다. 검색 전략은 기본값으로 두는 것을 강력히 권장합니다.',
         });
 
         this.renderPipeline(containerEl);
 
-        containerEl.createDiv({ cls: 'seek-hint', text: 'Relevance changes apply to your next search.' });
+        containerEl.createDiv({ cls: 'seek-hint', text: '관련도 변경 사항은 다음 검색부터 적용됩니다.' });
 
         const disc = containerEl.createDiv({ cls: 'seek-disclosure' });
         disc.createSpan({ cls: 'seek-disclosure-chev', text: this.advancedOpen ? '▾' : '▸' });
-        disc.createSpan({ text: 'Advanced relevance settings' });
+        disc.createSpan({ text: '고급 관련도 설정' });
         disc.onclick = () => { this.advancedOpen = !this.advancedOpen; this.rerender(); };
 
         if (this.advancedOpen) this.renderAdvanced(containerEl);
@@ -623,15 +627,15 @@ export class SeekSettingTab extends PluginSettingTab {
         arrow();
         // Both branches are neutral; only Keyword weighted elevates Keyword.
         const branch = pipe.createDiv({ cls: 'seek-pipe-branch' });
-        branch.createDiv({ cls: 'seek-pipe-box seek-pipe-dense', text: 'Conceptual meaning' });
+        branch.createDiv({ cls: 'seek-pipe-box seek-pipe-dense', text: '개념적 의미' });
         const keywordLed = strategyOf(this.s.denseWeight) === 'Keyword weighted';
-        branch.createDiv({ cls: `seek-pipe-box seek-pipe-kw${keywordLed ? ' is-elevated' : ''}`, text: 'Keyword' });
+        branch.createDiv({ cls: `seek-pipe-box seek-pipe-kw${keywordLed ? ' is-elevated' : ''}`, text: '키워드' });
         arrow();
         box('Fusion', 'seek-pipe-fuse');
         arrow();
         // Sub-labels: struck when Off, bold when on, bolder at High.
         const bonus = pipe.createDiv({ cls: 'seek-pipe-box seek-pipe-bonus' });
-        bonus.createSpan({ text: 'Bonuses' });
+        bonus.createSpan({ text: '보너스' });
         const subs = bonus.createDiv({ cls: 'seek-pipe-subs' });
         const subLabel = (text: string, stage: Stage) => {
             const cls = stage === 'Off' ? 'is-off' : stage === 'High' ? 'is-high' : 'is-on';
@@ -648,28 +652,28 @@ export class SeekSettingTab extends PluginSettingTab {
         const adv = containerEl.createDiv({ cls: 'seek-adv' });
 
         const strat = new Setting(adv)
-            .setName('Search strategy')
-            .setDesc('Default suits nearly everyone. Switch to Keyword weighted only if exact terms rank too low.');
-        this.addSegmented(strat, STRATEGIES, strategyOf(this.s.denseWeight), (pick) => {
+            .setName('검색 전략')
+            .setDesc('대부분 기본값이 적합합니다. 정확한 용어의 순위가 너무 낮을 때만 키워드 가중치로 바꾸세요.');
+        this.addSegmented(strat, STRATEGIES.map(s => STRATEGY_KO[s]), STRATEGY_KO[strategyOf(this.s.denseWeight)], (pick) => {
             void (async () => {
-                this.s.denseWeight = STRATEGY_VALUE[pick as Strategy];
+                this.s.denseWeight = STRATEGY_VALUE[STRATEGY_FROM_KO[pick]];
                 await this.save();
                 this.rerender(); // re-weight the pipeline diagram
                 })();
         });
 
         new Setting(adv)
-            .setName('Fuzzy matching')
-            .setDesc('Keywords will still return results even with small spelling mistakes.')
+            .setName('퍼지 매칭')
+            .setDesc('약간의 철자 오류가 있어도 키워드 결과를 반환합니다.')
             .addToggle(t => t.setValue(this.s.fuzzyEnabled).onChange(async v => { this.s.fuzzyEnabled = v; await this.save(); }));
 
         const recStage = recencyStageOf(this.s.recencyEpsilon);
         const rec = new Setting(adv)
-            .setName('Recency bonus')
-            .setDesc('Gives a score bonus to newer notes based on a selected date type property, or file modified date. This is recommended if you have episodic notes which occur regularly around the same topics, like meetings or classes. The date property is also shown on each result, even when the bonus is off.');
-        this.addSegmented(rec, ['Off', 'Default', 'High'], recStage, (pick) => {
+            .setName('최신성 보너스')
+            .setDesc('선택한 날짜 속성 또는 파일 수정일을 기준으로 최신 노트에 점수 보너스를 줍니다. 회의록이나 수업처럼 반복되는 기록형 노트가 많을 때 권장합니다. 보너스가 꺼져 있어도 날짜는 결과에 표시됩니다.');
+        this.addSegmented(rec, ['끔', '기본', '높음'], STAGE_KO[recStage], (pick) => {
             void (async () => {
-                const v = RECENCY_VALUE[pick as Stage];
+                const v = RECENCY_VALUE[STAGE_FROM_KO[pick]];
                 this.s.recencyEpsilon = v.eps;
                 this.s.recencyHalfLifeDays = v.hl;
                 await this.save();
@@ -681,8 +685,8 @@ export class SeekSettingTab extends PluginSettingTab {
         const dateProps = enumerateDatePropertyNames(this.app);
         if (this.s.recencyKey === 'created' && !dateProps.includes(this.s.createdProp)) dateProps.unshift(this.s.createdProp);
         rec.addDropdown(dd => {
-            for (const p of dateProps) dd.addOption(`prop:${p}`, `Property: ${p}`);
-            dd.addOption('mtime', 'File modified time');
+            for (const p of dateProps) dd.addOption(`prop:${p}`, `속성: ${p}`);
+            dd.addOption('mtime', '파일 수정 시각');
             dd.setValue(this.s.recencyKey === 'modified' ? 'mtime' : `prop:${this.s.createdProp}`);
             dd.onChange(async v => {
                 if (v === 'mtime') { this.s.recencyKey = 'modified'; }
@@ -692,11 +696,11 @@ export class SeekSettingTab extends PluginSettingTab {
         });
 
         const title = new Setting(adv)
-            .setName('Title bonus')
-            .setDesc("Gives a score bonus to notes which have matching terms in their title. This can help a note that represents an entity or topic outrank pages that merely mention it.");
-        this.addSegmented(title, TITLE_STAGES, titleStageOf(this.s.navTitleBoost), (pick) => {
+            .setName('제목 보너스')
+            .setDesc('제목에 검색어와 일치하는 단어가 있는 노트에 점수 보너스를 줍니다. 특정 개체나 주제를 다루는 노트가 단순히 언급만 하는 페이지보다 상위에 오르도록 돕습니다.');
+        this.addSegmented(title, TITLE_STAGES.map(s => STAGE_KO[s]), STAGE_KO[titleStageOf(this.s.navTitleBoost)], (pick) => {
             void (async () => {
-                this.s.navTitleBoost = TITLE_VALUE[pick as Stage];
+                this.s.navTitleBoost = TITLE_VALUE[STAGE_FROM_KO[pick]];
                 await this.save();
                 this.rerender(); // update the diagram
             })();
@@ -706,7 +710,7 @@ export class SeekSettingTab extends PluginSettingTab {
 
     // ---- Display -------------------------------------------------------------------
     private renderDisplay(containerEl: HTMLElement): void {
-        new Setting(containerEl).setName('Display').setHeading();
+        new Setting(containerEl).setName('표시').setHeading();
 
         // Match strength needs a calibrated corpus: enough notes and a completed full pass. The
         // toggle is always shown, for discoverability, but disabled until then.
@@ -718,7 +722,7 @@ export class SeekSettingTab extends PluginSettingTab {
                 ? `Shows each result’s Matching %, recency, and title boost. Needs at least ${MATCH_STRENGTH_MIN_NOTES} indexed notes before scores can be calibrated.`
                 : 'Shows each result’s Matching %, recency, and title boost. Available once the index finishes its first full calibration pass.';
         new Setting(containerEl)
-            .setName('Display scores')
+            .setName('점수 표시')
             .setDesc(scoresDesc)
             .addToggle(t => t
                 .setValue(this.s.showScores)
@@ -726,8 +730,8 @@ export class SeekSettingTab extends PluginSettingTab {
                 .onChange(async v => { this.s.showScores = v; await this.save(); }));
 
         new Setting(containerEl)
-            .setName('Keyboard hints bar')
-            .setDesc('Displays a keyboard hint bar under results in the results modal.')
+            .setName('키보드 힌트 바')
+            .setDesc('검색 결과 창 하단에 키보드 사용 안내를 표시합니다.')
             .addToggle(t => t.setValue(this.s.showHotkeyHints).onChange(async v => { this.s.showHotkeyHints = v; await this.save(); }));
 
         // A plain Enter/click always replaces the current tab; this picks where the Cmd/Ctrl
@@ -739,8 +743,8 @@ export class SeekSettingTab extends PluginSettingTab {
             tab: 'New tab', split: 'New split', window: 'New window',
         };
         const altOpen = new Setting(containerEl)
-            .setName('Open results with Cmd/Ctrl in')
-            .setDesc('Where a result opens when you hold Cmd/Ctrl while clicking or pressing Enter. A plain click or Enter always opens in the current tab.');
+            .setName('Cmd/Ctrl로 결과 열기')
+            .setDesc('Cmd/Ctrl을 누른 채 클릭하거나 Enter를 누를 때 결과를 여는 위치입니다. 일반 클릭/Enter는 항상 현재 탭에서 엽니다.');
         this.addSegmented(altOpen, Object.keys(ALT_OPEN_VALUE), ALT_OPEN_LABEL[this.s.altOpenLocation], (pick) => {
             void (async () => {
                 this.s.altOpenLocation = ALT_OPEN_VALUE[pick];
@@ -752,20 +756,20 @@ export class SeekSettingTab extends PluginSettingTab {
 
     // ---- Model & performance -------------------------------------------------------
     private renderModel(containerEl: HTMLElement): void {
-        new Setting(containerEl).setName('Model & performance').setHeading();
+        new Setting(containerEl).setName('모델 및 성능').setHeading();
 
         // Per device (localStorage), never synced. See platform.ts resolveDevice.
-        const computeLabel: Record<BackendChoice, string> = { auto: 'Auto', wasm: 'Force CPU', webgpu: 'Force WebGPU' };
-        const labelToChoice: Record<string, BackendChoice> = { Auto: 'auto', 'Force CPU': 'wasm', 'Force WebGPU': 'webgpu' };
+        const computeLabel: Record<BackendChoice, string> = { auto: '자동', wasm: 'CPU 강제', webgpu: 'WebGPU 강제' };
+        const labelToChoice: Record<string, BackendChoice> = { '자동': 'auto', 'CPU 강제': 'wasm', 'WebGPU 강제': 'webgpu' };
         const textOnly = this.plugin.textOnlyState;
         const compute = new Setting(containerEl)
-            .setName('Compute')
-            .setDesc('How the embedding model runs on this device (this option is not synced to other devices). Auto runs on the GPU with Seek\'s built-in WebGPU engine where supported, and falls back to CPU otherwise. Force WebGPU tries the GPU even where Auto would not. Takes effect the next time the model loads. Changing this setting is not recommended. '
+            .setName('연산 방식')
+            .setDesc('이 기기에서 임베딩 모델을 실행하는 방식입니다(다른 기기와 동기화되지 않음). 자동은 지원되는 경우 내장 WebGPU 엔진으로 GPU에서 실행하고 아니면 CPU로 전환합니다. GPU 강제는 자동이 GPU를 쓰지 않는 경우에도 시도합니다. 다음 모델 로드 시 적용됩니다. 이 설정 변경은 권장하지 않습니다. '
                 + computeNowLine(this.plugin.activeBackend, textOnly !== null)
                 + (getBackendOverride() === 'auto' && androidWebviewTooOld()
-                    ? ` Auto uses the CPU here because the GPU needs Android System WebView ${ANDROID_MIN_WEBVIEW_FOR_WEBGPU} or newer. Updating it in the Play Store makes indexing much faster.`
+                    ? ` 이 기기에서 GPU를 쓰려면 Android System WebView ${ANDROID_MIN_WEBVIEW_FOR_WEBGPU} 이상이 필요해 CPU로 동작합니다. Play Store에서 업데이트하면 인덱싱이 훨씬 빨라집니다.`
                     : ''));
-        this.addSegmented(compute, ['Auto', 'Force CPU', 'Force WebGPU'], computeLabel[getBackendOverride()], (pick) => {
+        this.addSegmented(compute, ['자동', 'CPU 강제', 'WebGPU 강제'], computeLabel[getBackendOverride()], (pick) => {
             setBackendOverride(labelToChoice[pick]);
             // Text-only: the choice is the user asking for another try, so make it now.
             if (this.plugin.textOnlyState || this.plugin.textOnlyRetrying) void this.plugin.retryModelLoad({ again: true }).then(() => this.rerender());
@@ -775,8 +779,8 @@ export class SeekSettingTab extends PluginSettingTab {
         // Per device (localStorage), never synced: CPU thread count depends on the machine.
         const cpuThreadsMax = Math.max(1, Math.min(64, Math.floor(window.navigator?.hardwareConcurrency || 4)));
         const cpuThreadsSetting = new Setting(containerEl)
-            .setName('CPU indexing threads')
-            .setDesc(`Threads used when the model runs on the CPU on this device (not synced). Leave empty for Auto (${defaultCpuThreads()} on this machine, max ${cpuThreadsMax}). Lower values leave more headroom for other apps; higher values index faster. Takes effect the next time the model loads (reload Seek to apply now).`);
+            .setName('CPU 인덱싱 스레드 수')
+            .setDesc(`이 기기에서 CPU로 모델을 실행할 때 사용할 스레드 수입니다(동기화되지 않음). 비워 두면 자동(이 PC: ${defaultCpuThreads()}, 최대 ${cpuThreadsMax})입니다. 낮추면 다른 앱에 CPU 여유를 주고, 높이면 인덱싱이 빨라집니다. 다음 모델 로드 시 적용됩니다(지금 적용하려면 Seek 재적재).`);
         cpuThreadsSetting.addText(t => {
             const input = t.inputEl;
             input.type = 'number';
@@ -792,21 +796,21 @@ export class SeekSettingTab extends PluginSettingTab {
                 if (!raw) {
                     setCpuThreadsOverride(0);
                     t.setValue('');
-                    new Notice(`Seek: CPU indexing threads set to Auto (${defaultCpuThreads()}). Takes effect the next time the model loads.`, 6000);
+                    new Notice(`Seek: CPU 인덱싱 스레드를 자동(${defaultCpuThreads()})으로 설정했습니다. 다음 모델 로드 시 적용됩니다.`, 6000);
                     return;
                 }
                 const n = Number(raw);
                 if (!Number.isFinite(n) || n < 1) {
-                    new Notice('Seek: enter a positive thread count, or leave empty for Auto.', 6000);
+                    new Notice('Seek: 1 이상의 스레드 수를 입력하거나, 자동으로 두려면 비워 두세요.', 6000);
                     const cur = getCpuThreadsOverride();
                     t.setValue(cur > 0 ? String(cur) : '');
                     return;
                 }
                 const clamped = Math.max(1, Math.min(cpuThreadsMax, Math.round(n)));
-                if (clamped !== Math.round(n)) new Notice(`Seek: CPU indexing threads capped at ${cpuThreadsMax} on this machine.`, 6000);
+                if (clamped !== Math.round(n)) new Notice(`Seek: 이 PC에서는 CPU 스레드를 최대 ${cpuThreadsMax}개로 제한합니다.`, 6000);
                 setCpuThreadsOverride(clamped);
                 t.setValue(String(clamped));
-                new Notice('Seek: CPU indexing threads saved. Takes effect the next time the model loads.', 6000);
+                new Notice('Seek: CPU 인덱싱 스레드 수를 저장했습니다. 다음 모델 로드 시 적용됩니다.', 6000);
             });
         });
 
@@ -817,18 +821,18 @@ export class SeekSettingTab extends PluginSettingTab {
                 .addButton(b => b.setButtonText(TEXT_ONLY_RETRY_LABEL).setCta().onClick(async () => {
                     b.setDisabled(true).setButtonText(TEXT_ONLY_RETRYING_MSG);
                     const ok = await this.plugin.retryModelLoad();
-                    new Notice(ok ? 'Seek: the search model loaded. Full search is back.' : 'Seek: the search model still could not load. Search stays keyword-only.', 6000);
+                    new Notice(ok ? 'Seek: 검색 모델을 불러왔습니다. 전체 검색이 복구되었습니다.' : 'Seek: 검색 모델을 여전히 불러오지 못했습니다. 키워드 전용 검색이 유지됩니다.', 6000);
                     this.rerender();
                 }));
         }
 
         if (isWebgpuDemoted()) {
             new Setting(containerEl)
-                .setName('WebGPU disabled after a crash on this device')
-                .setDesc('The OS closed Obsidian twice in a row while Seek was indexing on the GPU, so Auto now runs the model on the CPU here (slower, same results). Reset to let Auto try the GPU again (for example after an OS update).')
-                .addButton(b => b.setButtonText('Reset & retry WebGPU').setWarning().onClick(() => {
+                .setName('이 기기에서 충돌 후 WebGPU 비활성화됨')
+                .setDesc('GPU 인덱싱 중 Obsidian가 두 번 연속 종료되어 이 기기의 자동 모드가 CPU로 동작합니다(느리지만 결과는 동일). OS 업데이트 후 등에 초기화하여 GPU를 다시 시도할 수 있습니다.')
+                .addButton(b => b.setButtonText('초기화 후 WebGPU 재시도').setWarning().onClick(() => {
                     clearWebgpuDemoted();
-                    new Notice('Seek: WebGPU re-enabled on this device. Takes effect on the next model load.', 6000);
+                    new Notice('Seek: 이 기기에서 WebGPU를 다시 활성화했습니다. 다음 모델 로드 시 적용됩니다.', 6000);
                     if (this.plugin.textOnlyState || this.plugin.textOnlyRetrying) void this.plugin.retryModelLoad({ again: true }).then(() => this.rerender());
                     this.rerender();
                 }));
@@ -841,19 +845,19 @@ export class SeekSettingTab extends PluginSettingTab {
 
     private renderModelStatus(containerEl: HTMLElement): void {
         const ms = this.modelStatus;
-        const row = new Setting(containerEl).setName('Embedding model');
+        const row = new Setting(containerEl).setName('임베딩 모델');
 
         if (this.modelDownloading) {
             const desc = row.descEl;
             desc.createSpan({ cls: 'seek-spinner' });
-            desc.createSpan({ text: ` Downloading… (≈${this.modelSizeMB} MB, keep Obsidian open)` });
+            desc.createSpan({ text: ` 다운로드 중… (약 ${this.modelSizeMB} MB, Obsidian를 열어 두세요)` });
             return;
         }
 
         if (this.modelDeleting) {
             const desc = row.descEl;
             desc.createSpan({ cls: 'seek-spinner' });
-            desc.createSpan({ text: ' Deleting model…' });
+            desc.createSpan({ text: ' 모델 삭제 중…' });
             return;
         }
 
@@ -867,11 +871,11 @@ export class SeekSettingTab extends PluginSettingTab {
             if (downloaded) {
                 const modelMB = this.stats?.modelMB;
                 const sizeText = modelMB != null ? ` · ${Math.round(modelMB)} MB` : '';
-                desc.createSpan({ text: `In the plugin folder${sizeText} · Synced with the vault.` });
+                desc.createSpan({ text: `플러그인 폴더에 있음${sizeText} · 볼트와 동기화됨.` });
                 desc.createDiv({ cls: 'seek-faint seek-model-id', text: `${ms.name} · ${ms.dim}-dim` });
                 this.renderModelCredit(desc);
             } else {
-                desc.createSpan({ text: 'Model files are not in the plugin folder yet. They may still be syncing.' });
+                desc.createSpan({ text: '모델 파일이 아직 플러그인 폴더에 없습니다. 동기화 중일 수 있습니다.' });
             }
             return;
         }
@@ -879,19 +883,19 @@ export class SeekSettingTab extends PluginSettingTab {
             // null where the platform does not report per-cache usage (iOS): omit the size.
             const modelMB = this.stats?.modelMB;
             const sizeText = modelMB != null ? ` · ${Math.round(modelMB)} MB` : '';
-            desc.createSpan({ text: `Downloaded${sizeText} · Stored on disk.` });
+            desc.createSpan({ text: `다운로드됨${sizeText} · 디스크에 저장됨.` });
             if (ms) desc.createDiv({ cls: 'seek-faint seek-model-id', text: `${ms.name} · ${ms.dim}-dim` });
             this.renderModelCredit(desc);
             // Deleting forces a re-download on the next search, so it takes two clicks.
             if (this.modelDeleteConfirm) {
-                row.addButton(b => b.setButtonText('Cancel').onClick(() => { this.modelDeleteConfirm = false; this.rerender(); }));
-                row.addButton(b => b.setButtonText('Delete model').setWarning().onClick(() => this.deleteModel()));
+                row.addButton(b => b.setButtonText('취소').onClick(() => { this.modelDeleteConfirm = false; this.rerender(); }));
+                row.addButton(b => b.setButtonText('모델 삭제').setWarning().onClick(() => this.deleteModel()));
             } else {
-                row.addButton(b => b.setButtonText('Delete').setWarning().onClick(() => { this.modelDeleteConfirm = true; this.rerender(); }));
+                row.addButton(b => b.setButtonText('삭제').setWarning().onClick(() => { this.modelDeleteConfirm = true; this.rerender(); }));
             }
         } else {
-            desc.createSpan({ text: `Not downloaded · the first search fetches ≈${this.modelSizeMB} MB.` });
-            row.addButton(b => b.setButtonText('Download now').setCta().onClick(() => this.downloadModel()));
+            desc.createSpan({ text: `다운로드 안 됨 · 첫 검색 시 약 ${this.modelSizeMB} MB를 받습니다.` });
+            row.addButton(b => b.setButtonText('지금 다운로드').setCta().onClick(() => this.downloadModel()));
         }
     }
 
@@ -922,9 +926,9 @@ export class SeekSettingTab extends PluginSettingTab {
         this.modelDeleting = true;
         this.rerender();
         void this.plugin.deleteModel().then(() => {
-            new Notice(`Seek: embedding model deleted. The next search re-downloads it (≈${this.modelSizeMB} MB).`, 6000);
+            new Notice(`Seek: 임베딩 모델을 삭제했습니다. 다음 검색 시 다시 다운로드합니다(약 ${this.modelSizeMB} MB).`, 6000);
         }).catch((e) => {
-            new Notice(`Seek: model delete failed: ${e instanceof Error ? e.message : String(e)}`, 8000);
+            new Notice(`Seek: 모델 삭제 실패: ${e instanceof Error ? e.message : String(e)}`, 8000);
         }).finally(() => {
             this.modelDeleting = false;
             this.modelStatus = null;
@@ -936,40 +940,40 @@ export class SeekSettingTab extends PluginSettingTab {
     // ---- Diagnostics + Reset --------------------------------------------------------
     private renderReset(containerEl: HTMLElement): void {
         // Before the reset-confirm early return below, so the report button is always visible.
-        new Setting(containerEl).setName('Diagnostics').setHeading();
+        new Setting(containerEl).setName('진단').setHeading();
         new Setting(containerEl)
-            .setName('Logging report')
-            .setDesc('Write a diagnostic report (seek-report.md) of indexing, searches, model loads, and any errors — generate and share it when reporting an issue. Never includes note contents.')
-            .addButton(b => b.setButtonText('Generate logging report').onClick(() => void this.plugin.openLoggingReport()));
+            .setName('로깅 보고서')
+            .setDesc('인덱싱, 검색, 모델 로드, 오류에 대한 진단 보고서(seek-report.md)를 생성합니다. 문제 보고 시 공유하세요. 노트 내용은 포함되지 않습니다.')
+            .addButton(b => b.setButtonText('로깅 보고서 생성').onClick(() => void this.plugin.openLoggingReport()));
 
         new Setting(containerEl)
-            .setName('Redact report')
-            .setDesc('Replace note paths, titles, and query text in the report with anonymous tokens. The same note keeps the same token, so timings and errors still make sense. Turn this off only when reporting a search-relevance problem, where the actual query and results are the evidence.')
+            .setName('보고서 익명화')
+            .setDesc('보고서의 노트 경로, 제목, 검색어를 익명 토큰으로 바꿉니다. 같은 노트는 같은 토큰을 유지하므로 시간·오류 분석이 가능합니다. 검색 관련도 문제를 보고할 때만 끄세요.')
             .addToggle(t => t.setValue(this.s.redactReport).onChange(async v => {
                 this.s.redactReport = v;
                 await this.save();
             }));
 
-        new Setting(containerEl).setName('Reset').setHeading();
+        new Setting(containerEl).setName('초기화').setHeading();
         if (this.resetConfirm) {
             new Setting(containerEl)
-                .setName('Reset to defaults')
-                .setDesc('Restores the default configuration for all Seek settings. Your index will not be rebuilt.')
-                .addButton(b => b.setButtonText('Cancel').onClick(() => { this.resetConfirm = false; this.rerender(); }))
-                .addButton(b => b.setButtonText('Reset settings').setWarning().onClick(async () => {
+                .setName('기본값으로 초기화')
+                .setDesc('모든 Seek 설정을 기본값으로 되돌립니다. 인덱스는 재구축되지 않습니다.')
+                .addButton(b => b.setButtonText('취소').onClick(() => { this.resetConfirm = false; this.rerender(); }))
+                .addButton(b => b.setButtonText('설정 초기화').setWarning().onClick(async () => {
                     // Compute is per-device localStorage, not part of data.json, so it is untouched.
                     Object.assign(this.s, DEFAULT_SETTINGS);
                     this.resetConfirm = false;
                     await this.save();
-                    new Notice('Seek: settings restored to defaults. Your index was not rebuilt.', 6000);
+                    new Notice('Seek: 설정을 기본값으로 되돌렸습니다. 인덱스는 재구축되지 않았습니다.', 6000);
                     this.rerender();
                 }));
             return;
         }
         new Setting(containerEl)
-            .setName('Reset to defaults')
-            .setDesc('Restore all Seek settings to their original values.')
-            .addButton(b => b.setButtonText('Reset…').onClick(() => { this.resetConfirm = true; this.rerender(); }));
+            .setName('기본값으로 초기화')
+            .setDesc('모든 Seek 설정을 원래 값으로 되돌립니다.')
+            .addButton(b => b.setButtonText('초기화…').onClick(() => { this.resetConfirm = true; this.rerender(); }));
     }
     private resetConfirm = false;
 
@@ -979,7 +983,7 @@ export class SeekSettingTab extends PluginSettingTab {
         const left = about.createDiv({ cls: 'seek-about-left' });
         left.createSpan({ cls: 'seek-about-name', text: 'Seek' });
         left.createSpan({ cls: 'seek-about-ver', text: `v${this.plugin.manifest.version}` });
-        left.createSpan({ cls: 'seek-about-by', text: 'by Ryan Manor' });
+        left.createSpan({ cls: 'seek-about-by', text: '제작: Ryan Manor' });
 
         const links = about.createDiv({ cls: 'seek-about-links' });
         const link = (href: string, icon: string, label: string) => {

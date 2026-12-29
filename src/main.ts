@@ -481,7 +481,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         // Keep the scheme READ-ONLY: any web page can fire an obsidian:// URL, so never expose a
         // write, reindex or config action here.
         // Other build ids get their own namespace so they can't shadow `seek`.
-        const cliNs = this.manifest.id === 'seek' || this.manifest.id === 'seek-prototype' ? 'seek' : this.manifest.id;
+        const cliNs = this.manifest.id === 'seek' || this.manifest.id === 'seek-prototype' || this.manifest.id === 'seek-knotes' ? 'seek' : this.manifest.id;
         this.registerObsidianProtocolHandler(cliNs, (params) => {
             // Params arrive percent-decoded. The producer must encode `#`, which is both the URL
             // fragment delimiter and Seek's tag sigil.

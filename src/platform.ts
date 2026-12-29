@@ -23,6 +23,7 @@ export function isMobilePlatform(): boolean {
 export type BackendChoice = 'auto' | 'webgpu' | 'wasm';
 
 const OVERRIDE_KEY = 'seek-backend-override';  // BackendChoice; absent/invalid = auto
+const CPU_THREADS_KEY = 'seek-cpu-threads';     // positive int; absent/invalid = auto
 // '1' once GPU work was OS-killed DEMOTE_AFTER_STRIKES times in a row. Don't go back to the 1.3
 // key 'seek-webgpu-demoted': it was set after a single kill, and those phones get the GPU back.
 const DEMOTED_KEY = 'seek-webgpu-demoted-v2';
@@ -54,6 +55,44 @@ export function setBackendOverride(choice: BackendChoice): void {
         // Explicitly asking for the GPU again clears a sticky demote.
         if (choice === 'webgpu') clearWebgpuDemoted();
     } catch { /* best-effort */ }
+}
+
+// WASM CPU thread count, per device (localStorage, never synced).
+// 0 = Auto: up to 24 threads capped by hardwareConcurrency. A manual value lets the
+// user trade indexing speed for headroom when other apps run on the same machine.
+export const CPU_THREADS_AUTO_MAX = 24;
+export const CPU_THREADS_HARD_MAX = 64;
+
+function machineCpuThreads(): number {
+    const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+    return Math.max(1, Math.floor(hc));
+}
+
+export function defaultCpuThreads(): number {
+    return Math.max(1, Math.min(CPU_THREADS_AUTO_MAX, machineCpuThreads()));
+}
+
+export function getCpuThreadsOverride(): number {
+    try {
+        const raw = window.localStorage.getItem(CPU_THREADS_KEY);
+        const n = raw == null ? NaN : Number(raw);
+        if (Number.isFinite(n) && n >= 1) {
+            return Math.max(1, Math.min(CPU_THREADS_HARD_MAX, Math.round(n)));
+        }
+    } catch { /* localStorage unavailable — treat as auto */ }
+    return 0;
+}
+
+export function setCpuThreadsOverride(value: number): void {
+    try {
+        if (!Number.isFinite(value) || value < 1) window.localStorage.removeItem(CPU_THREADS_KEY);
+        else window.localStorage.setItem(CPU_THREADS_KEY, String(Math.max(1, Math.min(CPU_THREADS_HARD_MAX, Math.round(value)))));
+    } catch { /* best-effort */ }
+}
+
+export function resolveCpuThreads(): number {
+    const override = getCpuThreadsOverride();
+    return override > 0 ? Math.min(override, Math.max(1, machineCpuThreads())) : defaultCpuThreads();
 }
 
 export function isWebgpuDemoted(): boolean {

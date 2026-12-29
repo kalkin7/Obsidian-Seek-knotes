@@ -14,6 +14,7 @@ import { activeModelSpec, modelSizeMB } from './model-registry';
 import { parseSidecarCustomPath } from './sidecar-path';
 import {
     getBackendOverride, setBackendOverride, isWebgpuDemoted, clearWebgpuDemoted, androidWebviewTooOld, ANDROID_MIN_WEBVIEW_FOR_WEBGPU,
+    getCpuThreadsOverride, setCpuThreadsOverride, defaultCpuThreads,
     type BackendChoice,
 } from './platform';
 import { computeNowLine, textOnlySettingDesc, TEXT_ONLY_SETTING_NAME, TEXT_ONLY_RETRY_LABEL, TEXT_ONLY_RETRYING_MSG } from './text-only';
@@ -769,6 +770,44 @@ export class SeekSettingTab extends PluginSettingTab {
             // Text-only: the choice is the user asking for another try, so make it now.
             if (this.plugin.textOnlyState || this.plugin.textOnlyRetrying) void this.plugin.retryModelLoad({ again: true }).then(() => this.rerender());
             this.rerender(); // forcing WebGPU clears a sticky demote; reflect it
+        });
+
+        // Per device (localStorage), never synced: CPU thread count depends on the machine.
+        const cpuThreadsMax = Math.max(1, Math.min(64, Math.floor(window.navigator?.hardwareConcurrency || 4)));
+        const cpuThreadsSetting = new Setting(containerEl)
+            .setName('CPU indexing threads')
+            .setDesc(`Threads used when the model runs on the CPU on this device (not synced). Leave empty for Auto (${defaultCpuThreads()} on this machine, max ${cpuThreadsMax}). Lower values leave more headroom for other apps; higher values index faster. Takes effect the next time the model loads (reload Seek to apply now).`);
+        cpuThreadsSetting.addText(t => {
+            const input = t.inputEl;
+            input.type = 'number';
+            input.min = '1';
+            input.max = String(cpuThreadsMax);
+            input.step = '1';
+            input.style.width = '7em';
+            t.setPlaceholder(`Auto (${defaultCpuThreads()})`);
+            const saved = getCpuThreadsOverride();
+            t.setValue(saved > 0 ? String(saved) : '');
+            input.addEventListener('change', () => {
+                const raw = t.getValue().trim();
+                if (!raw) {
+                    setCpuThreadsOverride(0);
+                    t.setValue('');
+                    new Notice(`Seek: CPU indexing threads set to Auto (${defaultCpuThreads()}). Takes effect the next time the model loads.`, 6000);
+                    return;
+                }
+                const n = Number(raw);
+                if (!Number.isFinite(n) || n < 1) {
+                    new Notice('Seek: enter a positive thread count, or leave empty for Auto.', 6000);
+                    const cur = getCpuThreadsOverride();
+                    t.setValue(cur > 0 ? String(cur) : '');
+                    return;
+                }
+                const clamped = Math.max(1, Math.min(cpuThreadsMax, Math.round(n)));
+                if (clamped !== Math.round(n)) new Notice(`Seek: CPU indexing threads capped at ${cpuThreadsMax} on this machine.`, 6000);
+                setCpuThreadsOverride(clamped);
+                t.setValue(String(clamped));
+                new Notice('Seek: CPU indexing threads saved. Takes effect the next time the model loads.', 6000);
+            });
         });
 
         if (textOnly) {

@@ -5,7 +5,7 @@ import type { Device, RequestedDevice, Dtype, LoadEntry, InitEntry } from './typ
 import { snapshotMemory, memoryDelta, LOG_SCHEMA_VERSION } from './types';
 import { isUsableVector } from './quant';
 import { ACTIVE_MODEL_SPEC, identityRevision, deleteModelCaches, modelDownloadFiles } from './model-registry';
-import { embedRowBudget } from './platform';
+import { embedRowBudget, resolveCpuThreads } from './platform';
 import type { TableScoreRequest } from './table-preview';
 import {
     IframeRunner,
@@ -228,7 +228,7 @@ export class LocalEmbedder {
                 if (files || this.loadBase) this.onEngineLoad?.('start', null);
                 let device: string | null = null;
                 try {
-                    const r = await this.runner.load(this.loadBase ?? effectiveModelId, requested, dtype, skipWarmup, this.loadBase ? null : effectiveRevision, profile);
+                    const r = await this.runner.load(this.loadBase ?? effectiveModelId, requested, dtype, skipWarmup, this.loadBase ? null : effectiveRevision, profile, resolveCpuThreads());
                     device = r.device;
                     return r;
                 } finally { this.onEngineLoad?.('done', device); }

@@ -273,8 +273,8 @@ export class IframeRunner {
     // skipWarmup: the parent's fingerprint says this grid is already compiled (embedder.ts).
     // warmupProfile: 'full' warms the indexer grid plus the query floors; 'query' warms batch 1 on
     // QUERY_SEQ_BUCKETS only, for a session that never indexes on WebGPU.
-    load(modelId: string, device: RequestedDevice, dtype: Dtype, skipWarmup: boolean, revision?: string | null, warmupProfile: WarmupProfile = 'full'): Promise<LoadResult> {
-        return this.send<LoadResult>('load', { modelId, device, dtype, skipWarmup, revision: revision ?? null, warmupProfile }, LOAD_RPC_TIMEOUT_MS);
+    load(modelId: string, device: RequestedDevice, dtype: Dtype, skipWarmup: boolean, revision?: string | null, warmupProfile: WarmupProfile = 'full', cpuThreads?: number): Promise<LoadResult> {
+        return this.send<LoadResult>('load', { modelId, device, dtype, skipWarmup, revision: revision ?? null, warmupProfile, cpuThreads: cpuThreads ?? null }, LOAD_RPC_TIMEOUT_MS);
     }
 
     // Put the model's files in the cache before load(), so a slow connection counts
@@ -882,21 +882,25 @@ async function loadWgslEG2(modelId, revision) {
 // indexing roughly an order of magnitude slower than the machine allows. Electron exposes
 // SharedArrayBuffer even when crossOriginIsolated is false, so opt in to a bounded pool sized
 // from the available logical cores (retries without SIMD still force 1 thread below).
-function wasmCpuThreads() {
+function wasmCpuThreads(override) {
     const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
-    return Math.max(1, Math.min(24, hc));
+    const max = Math.max(1, Math.min(64, Math.floor(hc)));
+    if (typeof override === 'number' && Number.isFinite(override) && override >= 1) {
+        return Math.max(1, Math.min(max, Math.floor(override)));
+    }
+    return Math.max(1, Math.min(24, max));
 }
 
 // Jina on ONNX Runtime's CPU backend. Must match loadWgslEG2 exactly (tokenizer, prompts,
 // 512-token cap, last-token pooling, L2 norm): both write to one index. Uses AutoModel, one
 // unpadded sequence per forward, because the tx.js pipeline's last_token pooling is not
 // mask-aware. The pooling the callers ask for is ignored.
-async function ortJinaSession(modelId, revision, mode) {
+async function ortJinaSession(modelId, revision, mode, cpuThreads) {
     const tx = await freshTransformers(modelId, revision);
     if (!tx.AutoModel || !tx.Tensor) throw new Error('transformers.js export missing AutoModel / Tensor: API changed?');
     const glue = overrideGlueForWasm(tx.env);
     if (mode === 'proxy') tx.env.backends.onnx.wasm.proxy = true;
-    tx.env.backends.onnx.wasm.numThreads = wasmCpuThreads();
+    tx.env.backends.onnx.wasm.numThreads = wasmCpuThreads(cpuThreads);
     if (mode === 'nosimd') { tx.env.backends.onnx.wasm.simd = false; tx.env.backends.onnx.wasm.numThreads = 1; }
     const tokenizer = await tx.AutoTokenizer.from_pretrained(modelId, revision ? { revision } : {});
     // dtype 'fp32' = no file-name suffix: the graph is the int4 file whatever tx.js calls it.
@@ -907,7 +911,7 @@ async function ortJinaSession(modelId, revision, mode) {
     return { model, tokenizer, Tensor: tx.Tensor, glue };
 }
 
-async function loadOrtJina(modelId, revision) {
+async function loadOrtJina(modelId, revision, cpuThreads) {
     const W = globalThis.__seekWgsl;
     // Same refusal as loadWgslEG2.
     if (EG2.weightsId) {
@@ -925,14 +929,14 @@ async function loadOrtJina(modelId, revision) {
     let s = null;
     if (typeof Worker === 'function') {
         info.proxyAttempted = true;
-        try { s = await ortJinaSession(modelId, revision, 'proxy'); info.proxy = true; } catch (e) { info.proxyError = String(e); }
+        try { s = await ortJinaSession(modelId, revision, 'proxy', cpuThreads); info.proxy = true; } catch (e) { info.proxyError = String(e); }
     }
     if (!s) {
         try {
-            s = await ortJinaSession(modelId, revision, 'main');
+            s = await ortJinaSession(modelId, revision, 'main', cpuThreads);
         } catch (e) {
             if (!String(e).includes('no available backend')) throw e;
-            s = await ortJinaSession(modelId, revision, 'nosimd');
+            s = await ortJinaSession(modelId, revision, 'nosimd', cpuThreads);
         }
     }
     info.glue = s.glue;
@@ -1153,7 +1157,7 @@ async function loadWgsl(modelId, revision, dtype) {
     }
 }
 
-async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, revision, warmupProfile) {
+async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, revision, warmupProfile, cpuThreads) {
     const t0 = performance.now();
 
     let webgpuAttempted = false;
@@ -1162,7 +1166,7 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
     lastWgslError = null;
     if (EG2) {
         const r = await seekLadder(EG2.kind, requestedDevice,
-            () => loadWgslEG2(modelId, revision), () => loadOrtJina(modelId, revision), 90000);
+            () => loadWgslEG2(modelId, revision), () => loadOrtJina(modelId, revision, cpuThreads), 90000);
         pipeline = r.pipeline;
         lastWgslError = r.gpuError;
         return {
@@ -1297,7 +1301,7 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
             const { createPipeline, env } = await freshTransformers(modelId, revision);
             wasmGlue = overrideGlueForWasm(env);
             env.backends.onnx.wasm.proxy = true;
-            env.backends.onnx.wasm.numThreads = wasmCpuThreads();
+            env.backends.onnx.wasm.numThreads = wasmCpuThreads(cpuThreads);
             pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
             return {
                 device: 'wasm', dtype: requestedDtype,
@@ -1317,7 +1321,7 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
     try {
         const { createPipeline, env } = await freshTransformers(modelId, revision);
         wasmGlue = overrideGlueForWasm(env);
-        env.backends.onnx.wasm.numThreads = wasmCpuThreads();
+        env.backends.onnx.wasm.numThreads = wasmCpuThreads(cpuThreads);
         pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
     } catch (e) {
         if (!String(e).includes('no available backend')) throw wasmFail(e);
@@ -1514,6 +1518,7 @@ window.addEventListener('message', async (event) => {
                 data.payload.skipWarmup,
                 data.payload.revision,
                 data.payload.warmupProfile === 'query' ? 'query' : 'full',
+                data.payload.cpuThreads,
             );
             currentDevice = result.device;
             // The pipeline has its own tokenizer. Drop the standalone one only on success: after a

@@ -12,7 +12,7 @@ declare const __SEEK_ANALYZER_VERSION__: string;
 export const ANALYZER_VERSION: string =
     typeof __SEEK_ANALYZER_VERSION__ !== 'undefined' ? __SEEK_ANALYZER_VERSION__ : 'dev';
 import type { ChunkMeta } from './chunker';
-import { seekTokenize, hasCjk } from './tokenize';
+import { seekTokenize, hasCjk, normalizeKoreanParticle } from './tokenize';
 import { toDisplayForm } from './prop-normalize';
 import {
     BM25F_PARAMS, Bm25fScratch, bm25fFieldB, bm25fFieldWeight, bm25fParamsKey, bm25fScoreTerm,
@@ -235,7 +235,7 @@ function processTerm(term: string, fieldName?: string): string | null {
         && !(fieldName !== undefined && STOPWORD_EXEMPT_FIELDS.has(fieldName))) {
         return null;
     }
-    return depluralize(t);
+    return normalizeKoreanParticle(depluralize(t));
 }
 
 // Query-side processing for synonyms.ts: alias tokens must land in the same term space, or lookups
@@ -248,7 +248,7 @@ export function processQueryTerm(term: string): string | null {
 // with any content word drops its stopwords as usual.
 function keepStopwordsProcessTerm(term: string): string {
     // Must fold like processTerm, or it queries a different term space than the index.
-    return depluralize(foldDiacritics(term.toLowerCase()));
+    return normalizeKoreanParticle(depluralize(foldDiacritics(term.toLowerCase())));
 }
 
 // Tokenization is the shared seekTokenize (tokenize.ts): MiniSearch's default

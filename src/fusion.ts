@@ -1,7 +1,7 @@
 // Score fusion, recency, and title-match boost.
 
 import { depluralize, ENGLISH_STOPWORDS, foldDiacritics, prefixLastTokenFor } from './bm25';
-import { hasCjk, segmentCjkToken, seekTokenize } from './tokenize';
+import { hasCjk, normalizeKoreanParticle, segmentCjkToken, seekTokenize } from './tokenize';
 import { lookupProp } from './prop-normalize';
 import { SYNONYM_WEIGHT } from './synonyms';
 import type { RecencyKeyChoice, ScoredChunk } from './types';
@@ -179,7 +179,7 @@ function tokenSet(s: string, dropStopwords = false, derived = false): Set<string
         // keys match the term space BM25 indexes ("cafe" finds "Café").
         for (const t of hasCjk(m) ? segmentCjkToken(m) : [foldDiacritics(m)]) {
             if (dropStopwords && ENGLISH_STOPWORDS.has(t)) continue;
-            out.add(depluralize(t));
+            out.add(normalizeKoreanParticle(depluralize(t)));
         }
     }
     return out;

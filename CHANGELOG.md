@@ -2,6 +2,28 @@
 
 All notable changes to Seek are documented here. This project adheres to [Semantic Versioning](https://semver.org/).
 
+## 2.0.4 (K_Notes fork)
+
+Fork release rebased onto upstream 2.0.3. The plugin id is now `seek-knotes` (name `Seek K_Notes`), so official `seek` updates cannot overwrite the fork. CLI/URI namespace stays `seek`.
+
+### Added
+- Configurable per-device CPU indexing threads in Settings → Seek → Model & performance (`seek-cpu-threads`; Auto = up to 24, or a manual 1..hardwareConcurrency value). Takes effect on the next model load.
+- Desktop background catch-up indexing: hidden/minimized windows keep indexing; mobile still stops hidden work.
+- Seek-only excluded folders (`excludedFolders`, Settings → Index → Advanced settings), applied on top of Obsidian's Excluded files; changing it runs an immediate model-free deletion pass.
+- Korean UI localization for settings, search modal, banners, and user notices.
+- Restored fork features on 2.0.3: custom sidecar index folder, Korean particle normalization, read-only `searchForApi` and `exportIndexForCompanion` companion APIs.
+
+### Fixed
+- Companion `obsidian-vault-search` now resolves the `seek-knotes` plugin id (falling back to `seek`).
+- Custom sidecar migration is all-or-nothing, reports unreadable sources, and moves current `bm25.<device>.bin.gz` snapshots as well as legacy `.json.gz`.
+- Sidecar cleanup only reaps realistic `desktop-*`/`mobile-*` device ids, protecting unrelated files in a shared custom folder.
+- `exportIndexForCompanion` holds the orchestrator write mutex for a consistent snapshot; `searchForApi` uses keyword-only-capable `ensureSearchReady()`.
+- Search modal settings buttons open the active plugin id's settings tab.
+- Updated localized copy tests and iframe/engine-ladder wiring tests.
+
+### Known limitations
+- K_Notes mobile export in `obsidian-vault-search` is pinned to Granite 384-dim vectors; Seek 2.0.x defaults to Jina 768-dim, so that export path requires a companion format migration (or a `SEEK_MODEL=granite` build).
+
 ## 2.0.3
 
 Code cleanup for Obsidian's plugin review. Seek works the same as in 2.0.2.

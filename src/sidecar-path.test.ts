@@ -36,7 +36,10 @@ describe('isSidecarArtifactPath', () => {
         expect(isSidecarArtifactPath('9_system/index.desktop-abc.jsonl')).toBe(true);
         expect(isSidecarArtifactPath('9_system/embeddings.desktop-abc.0.bin.tmp')).toBe(true);
         expect(isSidecarArtifactPath('9_system/meta.desktop-abc.json')).toBe(true);
+        expect(isSidecarArtifactPath('9_system/bm25.desktop-abc.bin.gz')).toBe(true);
         expect(isSidecarArtifactPath('9_system/bm25.desktop-abc.json.gz')).toBe(true);
+        expect(isSidecarArtifactPath('9_system/meta.project.json')).toBe(false);
+        expect(isSidecarArtifactPath('9_system/index.archive.jsonl')).toBe(false);
         expect(isSidecarArtifactPath('9_system/Note.md')).toBe(false);
         expect(isSidecarArtifactPath('9_system/index.desktop-abc 2.jsonl')).toBe(false);
         expect(selectSidecarArtifactPaths([

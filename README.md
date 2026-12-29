@@ -1,4 +1,6 @@
-# Seek
+# Seek K_Notes fork
+
+> This repository is the K_Notes fork of Seek. Plugin id: `seek-knotes`, name: `Seek K_Notes`, fork version 2.0.4 based on upstream 2.0.3. See [KNOTES.md](./KNOTES.md) for fork-specific changes, upgrade/migration steps, and companion limitations.
 
 <img width="693" height="817" alt="Screenshot 2026-06-29 at 14 33 54" src="https://github.com/user-attachments/assets/127d554d-9faf-45c0-8215-02e151c1f5c4" />
 

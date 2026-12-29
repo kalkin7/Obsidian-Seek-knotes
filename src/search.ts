@@ -316,6 +316,12 @@ export class SearchOrchestrator {
         return this.coord.generation;
     }
 
+    // Serialize a read-only snapshot (companion export) with every index writer that holds the
+    // write mutex, so chunk/file reads cannot observe an in-progress commit.
+    runExportSnapshot<T>(fn: () => Promise<T>): Promise<T> {
+        return this.coord.runExclusive(fn);
+    }
+
     // True while a critical section holds the write mutex or an off-mutex sidecar flush is in flight.
     // The flush half matters: otherwise a second full reindex could start before the first one's flush
     // lands, which would then append the whole prior corpus behind the second's clearDevice. Searches
@@ -2514,6 +2520,10 @@ export class SearchOrchestrator {
         let reaped = 0;
         for (const dev of await listSidecarDeviceIds(adapter, dir)) {
             if (dev === this.logger.deviceId) continue;     // never self
+            // Real devices are desktop-<hex> / mobile-<hex>. Refuse to reap names that only look like
+            // sidecar files (e.g. meta.project.json / index.archive.jsonl) when a custom sidecar
+            // folder overlaps an ordinary notes folder.
+            if (!/^(?:desktop|mobile)-[A-Za-z0-9]+$/.test(dev)) continue;
             if (metaAccepts(await readDeviceMeta(adapter, dir, dev), expect)) continue; // current peer: keep
             await clearDevice(adapter, dir, dev);
             reaped++;

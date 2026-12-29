@@ -171,7 +171,7 @@ describe('child script wiring', () => {
     it('loadModel sends Seek-engine-only models down the ladder, and the long self-test rides the Jina spec', () => {
         const fn = jina.slice(jina.indexOf('async function loadModel('));
         expect(fn).toContain('await seekLadder(EG2.kind, requestedDevice,');
-        expect(fn).toContain('() => loadWgslEG2(modelId, revision), () => loadOrtJina(modelId, revision)');
+        expect(fn).toContain('() => loadWgslEG2(modelId, revision), () => loadOrtJina(modelId, revision, cpuThreads)');
         expect(jina).toContain('"long":{"ids":[');
         expect(jina).toContain('=> seekSelfTest(isF16 ? null : e, isF16 ? { ...st, minCos: Math.max(st.minCos, F16_MIN_COS) } : st, EG2.kind,');
     });

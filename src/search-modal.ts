@@ -331,6 +331,7 @@ export class SeekSearchModal extends Modal {
         // onSearchEvent fires once per settled search with the full shown list.
         private onSearchEvent?: (entry: SearchEntry, shown: ScoredChunk[]) => void,
         private onResultOpen?: (info: ResultOpenInfo) => void,
+        private pluginId = 'seek',
     ) {
         super(app);
         this.orchestrator = orchestrator;
@@ -781,7 +782,7 @@ export class SeekSearchModal extends Modal {
             setting?: { open(): void; openTabById(id: string): void };
         }).setting;
         setting?.open();
-        setting?.openTabById('seek');
+        setting?.openTabById(this.pluginId);
     }
 
     // Paint or clear the index banner from the live thunk. Idempotent.

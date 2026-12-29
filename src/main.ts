@@ -708,29 +708,45 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     // later boot/reindex rather than aborting hydrate.
     private async migrateSidecarFiles(from: string, to: string): Promise<boolean> {
         const adapter = this.app.vault.adapter;
+        const sourceExists = await adapter.exists(from).catch(() => null);
+        if (sourceExists === false) return true; // nothing written under the old path
+        if (sourceExists === null) {
+            await this.logger.appendError('sidecar-migrate-list', new Error(`cannot check sidecar source ${from}`)).catch(() => {});
+            return false;
+        }
         const ls = await adapter.list(from).catch(() => null);
-        if (!ls || ls.files.length === 0) return true; // nothing written under the old path
+        if (!ls) {
+            await this.logger.appendError('sidecar-migrate-list', new Error(`cannot list sidecar source ${from}`)).catch(() => {});
+            return false;
+        }
+        if (ls.files.length === 0) return true;
         try {
             await ensureVaultDirRecursive(adapter, to);
         } catch (e) {
             await this.logger.appendError('sidecar-migrate-dir', e).catch(() => {});
             return false;
         }
-        let ok = true;
         // A custom source may be an ordinary notes folder. Never move the
         // user's notes or unrelated files while relocating Seek artifacts.
+        const moved: Array<{ from: string; to: string }> = [];
         for (const path of selectSidecarArtifactPaths(ls.files)) {
             const dest = `${to}/${path.slice(path.lastIndexOf('/') + 1)}`;
             // Never clobber the new location: it is authoritative.
             if (await adapter.exists(dest).catch(() => false)) continue;
             try {
                 await adapter.rename(path, dest);
+                moved.push({ from: path, to: dest });
             } catch (e) {
-                ok = false;
                 await this.logger.appendError('sidecar-migrate-file', e).catch(() => {});
+                // All-or-nothing: roll back already-moved files so a partially moved producer cannot
+                // leave jsonl refs pointing at shards that stayed behind (or collide on next append).
+                for (const m of moved.reverse()) {
+                    await adapter.rename(m.to, m.from).catch((re) => this.logger.appendError('sidecar-migrate-rollback', re).catch(() => {}));
+                }
+                return false;
             }
         }
-        return ok;
+        return true;
     }
 
     // Obsidian Sync never delivers the hidden '.obsidian/' to a device with a renamed config
@@ -973,11 +989,22 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         await this.saveData(this.settings);
     }
 
-    // Settings that change index membership (e.g. excludedFolders) call this to run a delta
-    // pass immediately instead of waiting for the next 5-minute reconcile poll.
+    // Settings that change index membership (e.g. excludedFolders) call this to apply structural
+    // deletions immediately, even when the model is cold, then schedule embedding of newly included
+    // notes. Mirrors reconcileOnLoad's model-free delete phase.
     requestIndexCatchUp(): void {
-        this.catchUpPending = true;
-        this.runCatchUp();
+        void (async () => {
+            if (!this.orchestrator) return;
+            try {
+                const { dirty, deleted } = await this.orchestrator.computeDelta();
+                if (dirty.length === 0 && deleted.length === 0) { this.catchUpPending = false; return; }
+                await this.orchestrator.reindexDelta(dirty, deleted, { embed: false });
+                this.catchUpPending = dirty.length > 0;
+                if (this.catchUpPending && this.embedder.loaded) this.runCatchUp();
+            } catch (e) {
+                await this.logger.appendError('request-catch-up', e).catch(() => {});
+            }
+        })();
     }
 
     // Once per session: model drift can't self-heal without a reindex.
@@ -1389,6 +1416,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
                 this.recents,
                 (entry, shown) => this.emitSeekSearch(entry, shown),
                 (info) => this.emitSeekOpen(info),
+                this.manifest.id,
             );
             // iPhone with Obsidian's native interface: host it in a SuggestModal,
             // the only modal type that gets the native search bar.
@@ -1913,7 +1941,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         }
         const topK = normalizeApiTopK(options?.topK, 10, 100);
         const { results } = await this.withQueryInFlight(async () => {
-            await this.ensureModelLoaded();
+            await this.ensureSearchReady();
             return orchestrator.search(cleaned, topK);
         });
         return formatSeekApiResponse(cleaned, results);
@@ -1923,18 +1951,18 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
     async exportIndexForCompanion(
         options?: SeekCompanionExportOptions,
     ): Promise<SeekCompanionExportSnapshot> {
+        const orchestrator = this.orchestrator;
+        if (!orchestrator) throw new Error('Seek is still initializing');
         const id = pluginIdentity();
-        return buildCompanionExportSnapshot(
-            this.store,
-            {
-                pluginVersion: this.manifest.version,
-                modelId: id.modelId,
-                revision: id.revision,
-                dim: id.dim,
-                chunkerVersion: id.chunkerVersion,
-            },
-            options,
-        );
+        const identity = {
+            pluginVersion: this.manifest.version,
+            modelId: id.modelId,
+            revision: id.revision,
+            dim: id.dim,
+            chunkerVersion: id.chunkerVersion,
+        };
+        // Hold the write mutex for the whole snapshot so an indexing pass cannot interleave commits.
+        return orchestrator.runExportSnapshot(() => buildCompanionExportSnapshot(this.store, identity, options));
     }
 
     // Download status for the settings Model section, not "loaded into memory". The parent may not

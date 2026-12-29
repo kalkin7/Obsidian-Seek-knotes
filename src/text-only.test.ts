@@ -27,16 +27,16 @@ describe('text-only policy', () => {
 
     it('the Settings row says what still works and what waits', () => {
         const d = textOnlySettingDesc({ error: 'webgpu: a || wasm: b', since: 0, network: false });
-        expect(d).toContain('keywords only');
-        expect(d).toContain('New and edited notes are indexed once the model loads');
+        expect(d).toContain('키워드만 검색');
+        expect(d).toContain('새 노트와 수정한 노트는 모델이 로드되면 인덱싱');
         expect(d).toContain('GPU: a · CPU: b');
     });
 
     it('the Compute row reports the loaded backend, and text-only over everything', () => {
-        expect(computeNowLine('webgpu', false)).toBe('Right now: running on the GPU.');
-        expect(computeNowLine('wasm', false)).toBe('Right now: running on the CPU.');
-        expect(computeNowLine(null, false)).toBe('Right now: the model is not loaded.');
-        expect(computeNowLine(null, true)).toContain('keyword-only');
+        expect(computeNowLine('webgpu', false)).toBe('현재: GPU에서 실행 중입니다.');
+        expect(computeNowLine('wasm', false)).toBe('현재: CPU에서 실행 중입니다.');
+        expect(computeNowLine(null, false)).toBe('현재: 모델이 로드되지 않았습니다.');
+        expect(computeNowLine(null, true)).toContain('키워드 전용');
         expect(TEXT_ONLY_BANNER_MSG).not.toMatch(/—/);
     });
 });

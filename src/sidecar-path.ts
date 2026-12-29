@@ -49,7 +49,7 @@ export function resolveSidecarPath(
 /** Return true only for Seek's exact sidecar artifacts (including atomic-write temps). */
 export function isSidecarArtifactPath(path: string): boolean {
     const name = path.slice(path.lastIndexOf('/') + 1);
-    return /^(?:embeddings\.[A-Za-z0-9-]+\.\d+\.bin|index\.[A-Za-z0-9-]+\.jsonl|meta\.[A-Za-z0-9-]+\.json|bm25\.[A-Za-z0-9-]+\.json\.gz)(?:\.tmp)?$/.test(name);
+    return /^(?:embeddings\.(?:desktop|mobile)-[A-Za-z0-9]+\.\d+\.bin|index\.(?:desktop|mobile)-[A-Za-z0-9]+\.jsonl|meta\.(?:desktop|mobile)-[A-Za-z0-9]+\.json|bm25\.(?:desktop|mobile)-[A-Za-z0-9]+\.(?:bin|json)\.gz)(?:\.tmp)?$/.test(name);
 }
 
 export function selectSidecarArtifactPaths(paths: string[]): string[] {

@@ -197,6 +197,11 @@ export interface SeekSettings {
     // regardless. Takes effect on the next reindex or delta.
     honorIgnoredFolders: boolean;
 
+    // Seek-only extra excluded folders (vault-relative POSIX paths, e.g. "9_System/").
+    // Applied on top of Obsidian's Excluded files; moving a note into one drops its chunks
+    // on the next delta/reconcile, moving it out re-indexes it.
+    excludedFolders: string[];
+
     // Index `.base` files as well as markdown. Takes effect on the next reindex or delta. Both
     // the collection (search.ts indexableFiles) and the file watcher (main.ts isIndexableFile)
     // must gate on it.
@@ -287,6 +292,7 @@ export const DEFAULT_SETTINGS: SeekSettings = {
     bm25f: true,
     bm25Coverage: true,
     honorIgnoredFolders: true,
+    excludedFolders: [],
     indexBases: true,
     showScores: false,
     verboseTrace: false,

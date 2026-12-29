@@ -270,6 +270,33 @@ export class SeekSettingTab extends PluginSettingTab {
             .setDesc('Obsidian 설정 → 파일 및 링크 → 제외된 파일(예: Archive)에 있는 파일을 건너뜁니다. 다음 전체 재인덱싱부터 적용됩니다.')
             .addToggle(t => t.setValue(this.s.honorIgnoredFolders).onChange(async v => { this.s.honorIgnoredFolders = v; await this.save(); }));
 
+        new Setting(adv)
+            .setName('Seek 추가 제외 폴더')
+            .setDesc('Seek 인덱스에서만 제외할 볼트 폴더를 한 줄에 하나씩 입력하세요(예: 9_System/). Obsidian의 제외 파일 설정과 별개이며, 인덱스에서 제외되면 다음 동기화 때 해당 노트가 제거됩니다.')
+            .addTextArea(ta => {
+                ta.setPlaceholder('9_System/\n9_System/search-benchmark/');
+                ta.setValue((this.s.excludedFolders ?? []).join('\n'));
+                ta.inputEl.rows = 3;
+                ta.inputEl.addEventListener('change', () => {
+                    const seen = new Set<string>();
+                    const next: string[] = [];
+                    for (const raw of ta.getValue().split(/[\r\n,]+/)) {
+                        const norm = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+                        if (!norm || seen.has(norm)) continue;
+                        seen.add(norm);
+                        next.push(norm);
+                    }
+                    this.s.excludedFolders = next;
+                    ta.setValue(next.join('\n'));
+                    void this.save().then(() => {
+                        this.plugin.requestIndexCatchUp();
+                        new Notice(next.length > 0
+                            ? 'Seek: 추가 제외 폴더를 저장했습니다. 인덱스에서 제외 대상 노트를 정리합니다.'
+                            : 'Seek: 추가 제외 폴더를 비웠습니다.', 6000);
+                    });
+                });
+            });
+
         // Built as DOM because a setDesc() string renders without line breaks.
         const indexLoc = new Setting(adv).setName('인덱스 위치');
         indexLoc.descEl.createDiv({ text: '동기화되는 인덱스 폴더가 저장되는 위치입니다.' });

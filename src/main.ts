@@ -973,6 +973,13 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         await this.saveData(this.settings);
     }
 
+    // Settings that change index membership (e.g. excludedFolders) call this to run a delta
+    // pass immediately instead of waiting for the next 5-minute reconcile poll.
+    requestIndexCatchUp(): void {
+        this.catchUpPending = true;
+        this.runCatchUp();
+    }
+
     // Once per session: model drift can't self-heal without a reindex.
     private modelDriftWarned = false;
     // Resource URL of the SEEK_MODEL_DIR folder (model-registry.ts BUILD_MODEL_DIR), or null.

@@ -130,7 +130,20 @@ function isUserIgnored(app: App, path: string): boolean {
 export function shouldIndexPath(app: App, settings: SeekSettings, path: string): boolean {
     if (EXCLUDED_PATHS.has(path)) return false;
     if (settings.honorIgnoredFolders && isUserIgnored(app, path)) return false;
+    if (isSeekExcluded(settings.excludedFolders, path)) return false;
     return true;
+}
+
+// Seek-only excluded folders: vault-relative prefixes, one per list item. Accepts entries with
+// or without a trailing slash and normalizes backslashes from Windows-style input.
+function isSeekExcluded(folders: readonly string[] | undefined, path: string): boolean {
+    if (!folders || folders.length === 0) return false;
+    for (const raw of folders) {
+        const f = String(raw).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+        if (!f) continue;
+        if (path === f || path.startsWith(f + '/')) return true;
+    }
+    return false;
 }
 
 // Per-call recency overrides from the seek:search CLI; an absent field means use this.settings. Never

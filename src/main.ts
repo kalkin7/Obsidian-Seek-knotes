@@ -1400,7 +1400,9 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
             await this.latchPaused();
             return { pending: true };
         }
-        if (activeDocument.hidden || this.indexingBlocked) return { pending: this.catchUpPending };   // never start in a bad window
+        // Desktop keeps indexing while backgrounded/minimized; only mobile stops hidden work
+        // (its OS-kill/jetsam ceiling). Still never compete with an in-flight search query.
+        if ((isMobilePlatform() && activeDocument.hidden) || this.indexingBlocked) return { pending: this.catchUpPending };
         // See peerAheadDefer in flushDirty. catchUpPending stays set, so the drain resumes once the
         // user updates Seek.
         if (isMobilePlatform() && this.orchestrator.peerAhead) return { pending: this.catchUpPending };
@@ -1423,7 +1425,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
                     return { ...delta, dirty };
                 },
                 reindexDelta: (d, del, opts) => orchestrator.reindexDelta(d, del, { ...opts, onProgress: progress }),
-                isHidden: () => activeDocument.hidden,
+                isHidden: () => isMobilePlatform() && activeDocument.hidden,
                 isSearchActive: () => this.indexingBlocked,
                 isPaused: () => this.indexPauseRequested,
                 pace: () => pacer.pace(),
@@ -1767,7 +1769,7 @@ export default class SeekPlugin extends Plugin implements FlushHost, PollHost {
         if (this.commitRetryTimer !== null) window.clearTimeout(this.commitRetryTimer);
         this.commitRetryTimer = window.setTimeout(() => {
             this.commitRetryTimer = null;
-            if (activeDocument.hidden || this.catchUpRunning) {
+            if ((isMobilePlatform() && activeDocument.hidden) || this.catchUpRunning) {
                 this.commitRetryTimer = window.setTimeout(() => { this.commitRetryTimer = null; this.armCommitRetry(); }, 60_000);
                 return;
             }

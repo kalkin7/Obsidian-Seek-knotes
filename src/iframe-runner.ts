@@ -878,6 +878,15 @@ async function loadWgslEG2(modelId, revision) {
     }
 }
 
+// WASM CPU thread count. transformers.js defaults onnxruntime-web to 1 thread, which left CPU
+// indexing roughly an order of magnitude slower than the machine allows. Electron exposes
+// SharedArrayBuffer even when crossOriginIsolated is false, so opt in to a bounded pool sized
+// from the available logical cores (retries without SIMD still force 1 thread below).
+function wasmCpuThreads() {
+    const hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+    return Math.max(1, Math.min(24, hc));
+}
+
 // Jina on ONNX Runtime's CPU backend. Must match loadWgslEG2 exactly (tokenizer, prompts,
 // 512-token cap, last-token pooling, L2 norm): both write to one index. Uses AutoModel, one
 // unpadded sequence per forward, because the tx.js pipeline's last_token pooling is not
@@ -887,6 +896,7 @@ async function ortJinaSession(modelId, revision, mode) {
     if (!tx.AutoModel || !tx.Tensor) throw new Error('transformers.js export missing AutoModel / Tensor: API changed?');
     const glue = overrideGlueForWasm(tx.env);
     if (mode === 'proxy') tx.env.backends.onnx.wasm.proxy = true;
+    tx.env.backends.onnx.wasm.numThreads = wasmCpuThreads();
     if (mode === 'nosimd') { tx.env.backends.onnx.wasm.simd = false; tx.env.backends.onnx.wasm.numThreads = 1; }
     const tokenizer = await tx.AutoTokenizer.from_pretrained(modelId, revision ? { revision } : {});
     // dtype 'fp32' = no file-name suffix: the graph is the int4 file whatever tx.js calls it.
@@ -1287,6 +1297,7 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
             const { createPipeline, env } = await freshTransformers(modelId, revision);
             wasmGlue = overrideGlueForWasm(env);
             env.backends.onnx.wasm.proxy = true;
+            env.backends.onnx.wasm.numThreads = wasmCpuThreads();
             pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
             return {
                 device: 'wasm', dtype: requestedDtype,
@@ -1306,6 +1317,7 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
     try {
         const { createPipeline, env } = await freshTransformers(modelId, revision);
         wasmGlue = overrideGlueForWasm(env);
+        env.backends.onnx.wasm.numThreads = wasmCpuThreads();
         pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
     } catch (e) {
         if (!String(e).includes('no available backend')) throw wasmFail(e);
